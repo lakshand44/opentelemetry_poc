@@ -1,0 +1,40 @@
+receivers:
+  # 1. Pulls individual node and container runtime performance data
+  kubeletstats:
+    collection_interval: 2s
+    endpoint: "https://${env:K8S_NODE_IP}:10250"
+    insecure_skip_verify: true # Skips internal Kubelet SSL verification checks
+    auth_type: "serviceAccount" # Automatically uses K8s cluster permissions
+
+  # 2. Pulls cluster-wide cluster states and event catalogs
+  k8s_cluster:
+    collection_interval: 10s
+    auth_type: "serviceAccount"
+
+processors:
+  batch:
+    timeout: 1s
+
+exporters:
+  # STREAM A: Your local Watcher Agent running in the cluster
+  otlphttp/watcher:
+    endpoint: http://watcher-agent-service.default.svc.cluster.local:8000/v1/metrics
+    encoding: json
+    compression: none
+
+  # STREAM B: Your New Relic Cloud pipeline
+  otlphttp/newrelic:
+    endpoint: https://otlp.nr-data.net
+    headers:
+      api-key: "YOUR_INGEST_LICENSE_KEY_HERE"
+
+service:
+  pipelines:
+    metrics:
+      # Mount the new K8s receivers into the primary metrics execution stream
+      receivers: [kubeletstats, k8s_cluster]
+      processors: [batch]
+      exporters: [otlphttp/watcher, otlphttp/newrelic]
+  telemetry:
+    logs:
+      level: info
