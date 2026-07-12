@@ -22,19 +22,13 @@ exporters:
     encoding: json
     compression: none
 
-  # STREAM B: Your New Relic Cloud pipeline
-  otlphttp/newrelic:
-    endpoint: https://otlp.nr-data.net
-    headers:
-      api-key: "YOUR_INGEST_LICENSE_KEY_HERE"
-
 service:
   pipelines:
     metrics:
       # Mount the new K8s receivers into the primary metrics execution stream
       receivers: [kubeletstats, k8s_cluster]
       processors: [batch]
-      exporters: [otlphttp/watcher, otlphttp/newrelic]
+      exporters: [otlphttp/watcher]
   telemetry:
     logs:
       level: info

@@ -3,9 +3,13 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 import gzip
 import json
+import time
+import math
+import asyncio
+from collections import deque
 from typing import List, Dict, Tuple
 
-app = FastAPI(title="Watcher Realtime Dashboard")
+app = FastAPI(title="Watcher Realtime AIOps Dashboard")
 
 class ConnectionManager:
     def __init__(self):
@@ -30,7 +34,7 @@ manager = ConnectionManager()
 # Global in-memory cache to store the latest values of each metric per container.
 metrics_cache = {}
 
-# Global container history mapping.
+# Global container history mapping for raw CPU metrics.
 # Layout: { container_id: (previous_cpu_total, previous_system_total) }
 # We use the OTLP payload timeUnixNano (in nanoseconds) as the system total baseline.
 container_history: Dict[str, Tuple[float, float]] = {}
@@ -38,13 +42,57 @@ container_history: Dict[str, Tuple[float, float]] = {}
 # Map container_id to human-readable service/container name
 container_names: Dict[str, str] = {}
 
+# Rolling 60-second FIFO cache windows.
+# Key: (container_name, metric_name) -> deque of (timestamp_seconds, raw_value)
+metrics_history: Dict[Tuple[str, str], deque] = {}
+
+# Dynamic memory limit tracking for OOM predictions.
+# Key: container_name -> usage limit in bytes
+memory_limits: Dict[str, float] = {}
+
+# Consecutive warning alerts state trackers (Engine C)
+# Key: (container_name, metric_name) -> consecutive warning count
+alert_counters: Dict[Tuple[str, str], int] = {}
+
+# Active alert status states
+# Key: (container_name, metric_name) -> "HEALTHY" / "PENDING_ANOMALY" / "CRITICAL_ALERT"
+alert_states: Dict[Tuple[str, str], str] = {}
+
+# OOM impending warning states (Seconds to failure)
+# Key: (container_name, metric_name) -> float (seconds to failure)
+oom_predictions: Dict[Tuple[str, str], float] = {}
+
+# Z-score tracking
+# Key: (container_name, metric_name) -> float (z-score value)
+z_scores_tracker: Dict[Tuple[str, str], float] = {}
+
+# Memory leak slope rate tracking (Engine A)
+# Key: (container_name, metric_name) -> float (slope per second)
+memory_slopes_tracker: Dict[Tuple[str, str], float] = {}
+
+# Target metric categories
+ENGINE_A_METRICS = {
+    "container.memory.usage.total",
+    "container.memory.percent",
+    "container.memory.file"
+}
+
+ENGINE_B_METRICS = {
+    "container.cpu.utilization",
+    "container.network.io.usage.rx_bytes",
+    "container.network.io.usage.tx_bytes",
+    "container.network.io.usage.rx_dropped",
+    "container.network.io.usage.tx_dropped",
+    "container.blockio.io_service_bytes_recursive"
+}
+
 HTML_CONTENT = """
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Watcher Realtime Dashboard</title>
+    <title>AIOps Predictive Observability Dashboard</title>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <style>
         * {
@@ -54,7 +102,7 @@ HTML_CONTENT = """
         }
         body {
             font-family: 'Inter', sans-serif;
-            background-color: #0b0f19;
+            background-color: #080c14;
             color: #f1f5f9;
             padding: 2rem;
             min-height: 100vh;
@@ -63,7 +111,7 @@ HTML_CONTENT = """
             display: flex;
             justify-content: space-between;
             align-items: center;
-            margin-bottom: 2rem;
+            margin-bottom: 1.5rem;
             border-bottom: 1px solid #1e293b;
             padding-bottom: 1rem;
         }
@@ -104,26 +152,113 @@ HTML_CONTENT = """
             50% { opacity: 1; }
             100% { opacity: 0.6; }
         }
+
+        /* Summary Banner */
+        #summary-bar {
+            padding: 1rem 1.5rem;
+            border-radius: 8px;
+            font-weight: 600;
+            font-size: 1.1rem;
+            margin-bottom: 1.5rem;
+            transition: all 0.5s ease;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+        #summary-bar.nominal {
+            background: rgba(34, 197, 94, 0.1);
+            border: 1px solid rgba(34, 197, 94, 0.3);
+            color: #4ade80;
+        }
+        #summary-bar.pending {
+            background: rgba(245, 158, 11, 0.1);
+            border: 1px solid rgba(245, 158, 11, 0.3);
+            color: #fbbf24;
+        }
+        #summary-bar.critical {
+            background: rgba(239, 68, 68, 0.1);
+            border: 1px solid rgba(239, 68, 68, 0.3);
+            color: #f87171;
+            animation: pulse-border 2s infinite;
+        }
+        @keyframes pulse-border {
+            0% { border-color: rgba(239, 68, 68, 0.3); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.2); }
+            50% { border-color: rgba(239, 68, 68, 0.6); box-shadow: 0 0 10px 2px rgba(239, 68, 68, 0.2); }
+            100% { border-color: rgba(239, 68, 68, 0.3); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.2); }
+        }
+
+        /* Predictive Alert Log Tray */
+        #alert-tray {
+            background: rgba(30, 41, 59, 0.2);
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            border-radius: 12px;
+            padding: 1.25rem;
+            margin-bottom: 2rem;
+            display: none;
+        }
+        #alert-tray h3 {
+            font-size: 0.95rem;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: #94a3b8;
+            margin-bottom: 0.75rem;
+        }
+        .alert-item {
+            background: rgba(239, 68, 68, 0.08);
+            border-left: 4px solid #ef4444;
+            padding: 0.75rem 1rem;
+            border-radius: 0 6px 6px 0;
+            margin-bottom: 0.5rem;
+            font-size: 0.9rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .alert-item.pending {
+            background: rgba(245, 158, 11, 0.08);
+            border-left-color: #f59e0b;
+        }
+
+        /* Main Grid and Cards */
         .grid {
             display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+            grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
             gap: 1.5rem;
         }
         .card {
-            background: rgba(30, 41, 59, 0.4);
             backdrop-filter: blur(12px);
             -webkit-backdrop-filter: blur(12px);
-            border: 1px solid rgba(255, 255, 255, 0.05);
             border-radius: 12px;
             padding: 1.5rem;
             transition: all 0.3s ease;
-            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.1);
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
         }
-        .card:hover {
-            transform: translateY(-2px);
-            border-color: rgba(56, 189, 248, 0.2);
-            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.3), 0 4px 6px -4px rgba(0, 0, 0, 0.3);
+        .card.healthy {
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            background: rgba(30, 41, 59, 0.3);
         }
+        .card.pending {
+            border: 1px solid rgba(245, 158, 11, 0.3);
+            background: rgba(245, 158, 11, 0.03);
+            animation: card-pulse-amber 2.5s infinite;
+        }
+        .card.critical {
+            border: 1px solid rgba(239, 68, 68, 0.4);
+            background: rgba(239, 68, 68, 0.04);
+            box-shadow: 0 0 15px 1px rgba(239, 68, 68, 0.15);
+            animation: card-pulse-red 2s infinite;
+        }
+        @keyframes card-pulse-amber {
+            0% { border-color: rgba(245, 158, 11, 0.3); }
+            50% { border-color: rgba(245, 158, 11, 0.6); }
+            100% { border-color: rgba(245, 158, 11, 0.3); }
+        }
+        @keyframes card-pulse-red {
+            0% { border-color: rgba(239, 68, 68, 0.4); box-shadow: 0 0 15px 1px rgba(239, 68, 68, 0.15); }
+            50% { border-color: rgba(239, 68, 68, 0.8); box-shadow: 0 0 20px 3px rgba(239, 68, 68, 0.3); }
+            100% { border-color: rgba(239, 68, 68, 0.4); box-shadow: 0 0 15px 1px rgba(239, 68, 68, 0.15); }
+        }
+
         .card-header {
             display: flex;
             justify-content: space-between;
@@ -169,6 +304,50 @@ HTML_CONTENT = """
             width: 0%;
             transition: width 0.4s ease;
         }
+        
+        /* Analytics Status Badges */
+        .metric-meta {
+            font-size: 0.75rem;
+            font-weight: 500;
+            margin-left: 0.5rem;
+            padding: 0.1rem 0.35rem;
+            border-radius: 4px;
+            display: inline-block;
+        }
+        .meta-zscore {
+            background: rgba(56, 189, 248, 0.1);
+            color: #38bdf8;
+            border: 1px solid rgba(56, 189, 248, 0.2);
+        }
+        .meta-zscore.anomalous {
+            background: rgba(245, 158, 11, 0.15);
+            color: #fbbf24;
+            border: 1px solid rgba(245, 158, 11, 0.3);
+            font-weight: 600;
+        }
+        .meta-slope {
+            background: rgba(129, 140, 248, 0.1);
+            color: #818cf8;
+            border: 1px solid rgba(129, 140, 248, 0.2);
+            font-size: 0.75rem;
+            font-weight: 500;
+            padding: 0.1rem 0.35rem;
+            border-radius: 4px;
+            display: inline-block;
+            margin-left: 0.5rem;
+        }
+        .meta-oom {
+            background: rgba(239, 68, 68, 0.15);
+            color: #f87171;
+            border: 1px solid rgba(239, 68, 68, 0.3);
+            font-weight: 600;
+            animation: text-pulse 1s infinite alternate;
+        }
+        @keyframes text-pulse {
+            0% { opacity: 0.8; }
+            100% { opacity: 1; }
+        }
+
         @keyframes value-flash {
             0% {
                 color: #22c55e;
@@ -186,12 +365,24 @@ HTML_CONTENT = """
 </head>
 <body>
     <header>
-        <h1>📈 Watcher Realtime Dashboard</h1>
+        <h1>📈 Predictive Analytics AIOps Engine</h1>
         <div class="status">
             <div id="status-dot" class="status-dot"></div>
             <span id="status-text">Disconnected</span>
         </div>
     </header>
+
+    <!-- Summary Banner -->
+    <div id="summary-bar" class="nominal">
+        System Health: Nominal
+    </div>
+
+    <!-- Warning Alert Log Tray -->
+    <div id="alert-tray">
+        <h3>⚠️ Predictive Warnings & Anomalies</h3>
+        <div id="alert-list"></div>
+    </div>
+
     <div id="grid" class="grid">
         <!-- Container Cards dynamically populated -->
     </div>
@@ -200,6 +391,8 @@ HTML_CONTENT = """
         const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const wsUrl = `${wsProtocol}//${window.location.host}/ws`;
         let ws;
+        
+        const containerMetrics = {};
         
         function connect() {
             ws = new WebSocket(wsUrl);
@@ -215,7 +408,17 @@ HTML_CONTENT = """
                     .then(data => {
                         Object.keys(data).forEach(container => {
                             Object.keys(data[container]).forEach(metric => {
-                                updateMetric(container, metric, data[container][metric], false);
+                                const payload = data[container][metric];
+                                updateMetric(
+                                    container,
+                                    metric,
+                                    payload.value,
+                                    payload.anomaly_status,
+                                    payload.z_score,
+                                    payload.time_to_failure,
+                                    payload.slope,
+                                    false
+                                );
                             });
                         });
                     });
@@ -229,7 +432,16 @@ HTML_CONTENT = """
             
             ws.onmessage = (event) => {
                 const data = JSON.parse(event.data);
-                updateMetric(data.container, data.metric, data.value, true);
+                updateMetric(
+                    data.container,
+                    data.metric,
+                    data.value,
+                    data.anomaly_status,
+                    data.z_score,
+                    data.time_to_failure,
+                    data.slope,
+                    true
+                );
             };
         }
         
@@ -262,7 +474,28 @@ HTML_CONTENT = """
             return parts.map(part => part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
         }
         
-        function updateMetric(container, metric, value, triggerFlash = true) {
+        function formatSlope(name, val) {
+            const slopeVal = Number(val);
+            if (Math.abs(slopeVal) < 0.0001) {
+                return 'Stable';
+            }
+            if (name.includes('percent')) {
+                return `${slopeVal >= 0 ? '+' : ''}${slopeVal.toFixed(4)}%/s`;
+            }
+            const bytes = Math.abs(slopeVal);
+            const sign = slopeVal >= 0 ? '+' : '-';
+            const k = 1024;
+            const sizes = ['B/s', 'KB/s', 'MB/s', 'GB/s'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            return `${sign}${parseFloat((bytes / Math.pow(k, i)).toFixed(2))} ${sizes[i]}`;
+        }
+
+        function updateMetric(container, metric, value, status, z_score, time_to_failure, slope, triggerFlash = true) {
+            if (!containerMetrics[container]) {
+                containerMetrics[container] = {};
+            }
+            containerMetrics[container][metric] = { status, z_score, time_to_failure, slope, value };
+
             const grid = document.getElementById('grid');
             let cardId = `card-${container}`;
             let card = document.getElementById(cardId);
@@ -270,7 +503,7 @@ HTML_CONTENT = """
             if (!card) {
                 card = document.createElement('div');
                 card.id = cardId;
-                card.className = 'card';
+                card.className = 'card healthy';
                 card.innerHTML = `
                     <div class="card-header">
                         <span class="card-title">${container}</span>
@@ -291,18 +524,36 @@ HTML_CONTENT = """
                 percentValue = metric.includes('utilization') && value <= 1.0 ? value * 100 : value;
             }
             
+            let metaBadge = '';
+            if (time_to_failure !== null && time_to_failure !== undefined) {
+                const mins = Math.floor(time_to_failure / 60);
+                const secs = Math.floor(time_to_failure % 60);
+                metaBadge = `<span class="metric-meta meta-oom">OOM: ${mins}m ${secs}s</span>`;
+            } else if (slope !== null && slope !== undefined) {
+                const formattedSlope = formatSlope(metric, slope);
+                metaBadge = `<span class="metric-meta meta-slope">${formattedSlope}</span>`;
+            } else if (z_score !== null && z_score !== undefined) {
+                const isAnom = Math.abs(z_score) > 3.0;
+                metaBadge = `<span class="metric-meta meta-zscore ${isAnom ? 'anomalous' : ''}">${z_score >= 0 ? '+' : ''}${Number(z_score).toFixed(1)} Z</span>`;
+            }
+
             if (!metricRow) {
                 metricRow = document.createElement('div');
                 metricRow.id = metricId;
                 metricRow.innerHTML = `
                     <div class="metric-row">
-                        <span class="metric-name">${getCleanMetricName(metric)}</span>
+                        <span class="metric-name">${getCleanMetricName(metric)} ${metaBadge}</span>
                         <span id="val-${metricId}" class="metric-value">${formattedVal}</span>
                     </div>
                     ${isPercent ? `<div class="metric-bar-container"><div id="bar-${metricId}" class="metric-bar" style="width: ${percentValue}%"></div></div>` : ''}
                 `;
                 metricsContainer.appendChild(metricRow);
             } else {
+                const nameLabel = metricRow.querySelector('.metric-name');
+                if (nameLabel) {
+                    nameLabel.innerHTML = `${getCleanMetricName(metric)} ${metaBadge}`;
+                }
+
                 const valElem = document.getElementById(`val-${metricId}`);
                 valElem.innerText = formattedVal;
                 
@@ -318,6 +569,102 @@ HTML_CONTENT = """
                         barElem.style.width = `${percentValue}%`;
                     }
                 }
+            }
+
+            recalculateHealthStates();
+        }
+
+        function getNaturalLanguageMessage(container, metric, mInfo, isCritical) {
+            const cleanMetricName = getCleanMetricName(metric).toLowerCase();
+            let metricDesc = cleanMetricName;
+            
+            if (cleanMetricName.includes("cpu")) {
+                metricDesc = "CPU workload";
+            } else if (cleanMetricName.includes("rx_bytes") || cleanMetricName.includes("rx bytes")) {
+                metricDesc = "incoming network traffic";
+            } else if (cleanMetricName.includes("tx_bytes") || cleanMetricName.includes("tx bytes")) {
+                metricDesc = "outgoing network traffic";
+            } else if (cleanMetricName.includes("dropped")) {
+                metricDesc = "network packet drops rate";
+            } else if (cleanMetricName.includes("blockio") || cleanMetricName.includes("read/write")) {
+                metricDesc = "disk read/write rate";
+            } else if (cleanMetricName.includes("memory")) {
+                metricDesc = "memory usage";
+            }
+
+            if (mInfo.time_to_failure !== null && mInfo.time_to_failure !== undefined) {
+                const mins = Math.floor(mInfo.time_to_failure / 60);
+                const secs = Math.floor(mInfo.time_to_failure % 60);
+                const timeStr = mins > 0 ? `${mins} minutes and ${secs} seconds` : `${secs} seconds`;
+                if (isCritical) {
+                    return `🚨 <strong>Critical:</strong> The service <strong>"${container}"</strong> is leaking memory too quickly and is projected to crash (Out-Of-Memory) in <strong>${timeStr}</strong>!`;
+                } else {
+                    return `⏳ <strong>Warning:</strong> The service <strong>"${container}"</strong> is showing a steady memory climb, risking a crash in approximately <strong>${timeStr}</strong>.`;
+                }
+            } else {
+                const direction = mInfo.z_score >= 0 ? "surge" : "drop";
+                if (isCritical) {
+                    return `⚡ <strong>Critical Alert:</strong> The service <strong>"${container}"</strong> is experiencing an extreme, sustained ${direction} in its <strong>${metricDesc}</strong> (deviating by ${Math.abs(mInfo.z_score).toFixed(1)} standard deviations from its baseline).`;
+                } else {
+                    return `🔍 <strong>Notice:</strong> The service <strong>"${container}"</strong> is showing a temporary ${direction} in its <strong>${metricDesc}</strong> compared to its normal activity baseline.`;
+                }
+            }
+        }
+
+        function recalculateHealthStates() {
+            let totalCritical = 0;
+            let totalPending = 0;
+            const alertList = document.getElementById('alert-list');
+            const alertTray = document.getElementById('alert-tray');
+            
+            alertList.innerHTML = '';
+            
+            Object.keys(containerMetrics).forEach(container => {
+                let cardOverallStatus = 'HEALTHY';
+                
+                Object.keys(containerMetrics[container]).forEach(metric => {
+                    const mInfo = containerMetrics[container][metric];
+                    
+                    if (mInfo.status === 'CRITICAL_ALERT') {
+                        cardOverallStatus = 'CRITICAL';
+                        totalCritical++;
+                        
+                        const div = document.createElement('div');
+                        div.className = 'alert-item critical';
+                        div.innerHTML = `<span>${getNaturalLanguageMessage(container, metric, mInfo, true)}</span>`;
+                        alertList.appendChild(div);
+                    } else if (mInfo.status === 'PENDING_ANOMALY') {
+                        if (cardOverallStatus !== 'CRITICAL') {
+                            cardOverallStatus = 'PENDING';
+                        }
+                        totalPending++;
+                        
+                        const div = document.createElement('div');
+                        div.className = 'alert-item pending';
+                        div.innerHTML = `<span>${getNaturalLanguageMessage(container, metric, mInfo, false)}</span>`;
+                        alertList.appendChild(div);
+                    }
+                });
+
+                const card = document.getElementById(`card-${container}`);
+                if (card) {
+                    card.className = `card ${cardOverallStatus.toLowerCase()}`;
+                }
+            });
+
+            const summaryBar = document.getElementById('summary-bar');
+            if (totalCritical > 0) {
+                summaryBar.className = 'critical';
+                summaryBar.innerHTML = `🚨 Active Threats: ${totalCritical} Critical Predictions Detected`;
+                alertTray.style.display = 'block';
+            } else if (totalPending > 0) {
+                summaryBar.className = 'pending';
+                summaryBar.innerHTML = `⚠️ System Health Warning: ${totalPending} Pending Anomalies Detected`;
+                alertTray.style.display = 'block';
+            } else {
+                summaryBar.className = 'nominal';
+                summaryBar.innerHTML = '✅ System Health: Nominal';
+                alertTray.style.display = 'none';
             }
         }
         
@@ -348,6 +695,35 @@ def get_attributes(obj):
             attrs[key] = extract_attribute_value(val_obj)
     return attrs
 
+def calculate_least_squares(history_deque) -> Tuple[float, float]:
+    """
+    Perform a least-squares linear regression (y = mx + b) over history deque points.
+    We convert timestamps relative to the latest point to prevent float underflow/overflow.
+    """
+    points = list(history_deque)
+    N = len(points)
+    if N < 2:
+        return 0.0, 0.0
+    
+    # The latest point is at index 0 because we prepend via appendleft()
+    T_latest = points[0][0]
+    
+    x = [p[0] - T_latest for p in points]
+    y = [p[1] for p in points]
+    
+    mean_x = sum(x) / N
+    mean_y = sum(y) / N
+    
+    num = sum((x[i] - mean_x) * (y[i] - mean_y) for i in range(N))
+    den = sum((x[i] - mean_x) ** 2 for i in range(N))
+    
+    if den == 0:
+        return 0.0, mean_y
+        
+    m = num / den
+    b = mean_y - m * mean_x
+    return m, b
+
 @app.get("/", response_class=HTMLResponse)
 async def get_dashboard():
     return HTML_CONTENT
@@ -371,6 +747,9 @@ async def receive_metrics(request: Request):
     # Temporary dictionaries to hold current metrics from this JSON frame
     current_cpu_totals = {}
     current_system_totals = {}
+    
+    # Store tuples of (container_name, metric_name, value) to process analytics on at the end of loop
+    processed_inputs: List[Tuple[str, str, float]] = []
 
     resource_metrics = payload.get("resourceMetrics", [])
     for rm in resource_metrics:
@@ -380,6 +759,10 @@ async def receive_metrics(request: Request):
         container_id = res_attrs.get("container.id")
         container_name = res_attrs.get("container.name") or res_attrs.get("service.name") or "unknown"
         
+        # Exclude the OTel Collector itself from the monitoring metrics
+        if "otel" in container_name.lower() or "collector" in container_name.lower():
+            continue
+            
         if container_id and container_name != "unknown":
             container_names[container_id] = container_name
             
@@ -389,8 +772,7 @@ async def receive_metrics(request: Request):
             for metric in metrics:
                 metric_name = metric.get("name", "unknown")
                 
-                # IGNORE pre-calculated container.cpu.utilization from the OTel collector.
-                # This ensures the OTel average-calculated values do not override our precise manual delta rate calculations.
+                # Ignore pre-calculated container.cpu.utilization to avoid overriding our custom delta rate logic
                 if metric_name == "container.cpu.utilization":
                     continue
                 
@@ -404,7 +786,6 @@ async def receive_metrics(request: Request):
                     dp_attrs = get_attributes(dp)
                     
                     cid = dp_attrs.get("container.id") or container_id
-                    sys_attr_val = dp_attrs.get("system.cpu.usage") or res_attrs.get("system.cpu.usage")
                     
                     if cid and container_name != "unknown":
                         container_names[cid] = container_name
@@ -419,28 +800,28 @@ async def receive_metrics(request: Request):
                             val = dp["asInt"]
                             
                     if val is not None and cid:
-                        # Extract the exact cgroup metrics
-                        if metric_name == "container.cpu.usage.total":
-                            current_cpu_totals[cid] = val
-                            # Map system total time baseline using timeUnixNano from OTLP payload
-                            time_nano_str = dp.get("timeUnixNano")
-                            if time_nano_str:
-                                current_system_totals[cid] = float(time_nano_str)
+                        name_to_use = container_names.get(cid, cid)
                         
-                        # Process and map other metrics (e.g. memory, network, etc.)
-                        if metric_name not in ("container.cpu.usage.total", "container.cpu.usage.system", "system.cpu.usage"):
-                            name_to_use = container_names.get(cid, cid)
-                            if name_to_use not in metrics_cache:
-                                metrics_cache[name_to_use] = {}
-                            metrics_cache[name_to_use][metric_name] = val
-                            
-                            await manager.broadcast({
-                                "container": name_to_use,
-                                "metric": metric_name,
-                                "value": val
-                            })
+                        try:
+                            # Dynamic memory usage limit capture
+                            if metric_name == "container.memory.usage.limit":
+                                memory_limits[name_to_use] = float(val)
 
-    # Exact Mathematical Delta Execution Layer
+                            # Capture raw CPU usages
+                            if metric_name == "container.cpu.usage.total":
+                                current_cpu_totals[cid] = val
+                                time_nano_str = dp.get("timeUnixNano")
+                                if time_nano_str:
+                                    current_system_totals[cid] = float(time_nano_str)
+                            
+                            # Process and map other metrics (e.g. memory, network, etc.)
+                            if metric_name not in ("container.cpu.usage.total", "container.cpu.usage.system", "system.cpu.usage"):
+                                processed_inputs.append((name_to_use, metric_name, float(val)))
+                        except (ValueError, TypeError):
+                            # Ignore and skip parsing errors gracefully
+                            continue
+
+    # CPU Delta Calculation & Push to deque
     for cid in current_cpu_totals:
         if cid in current_system_totals:
             curr_cpu = current_cpu_totals[cid]
@@ -452,8 +833,7 @@ async def receive_metrics(request: Request):
                 delta_cpu = curr_cpu - prev_cpu
                 delta_system = curr_sys - prev_sys
                 
-                # Rule: if delta_cpu is 0 or extremely close to 0 (background noise threshold), force 0.0% immediately.
-                # Threshold set to 1,000,000 ns (1ms of CPU usage over 2s is negligible background noise).
+                # Rule: if delta_cpu is 0 or extremely close to 0 (background noise threshold), force 0.0% immediately
                 if delta_cpu <= 1000000:
                     realtime_cpu_percentage = 0.0
                 else:
@@ -462,27 +842,140 @@ async def receive_metrics(request: Request):
                     else:
                         realtime_cpu_percentage = 0.0
                         
-                # Ensure rate calculations are scaled properly and bounded
                 realtime_cpu_percentage = max(0.0, min(100.0, realtime_cpu_percentage))
-                
                 name_to_use = container_names.get(cid, cid)
                 
-                # Print live outcome straight to the terminal
-                print(f"📈 [WATCHER REALTIME DETECTED] Service: {name_to_use} | Metric: CPU Utilization | Value: {realtime_cpu_percentage:.2f}%", flush=True)
-                
-                # Cache and broadcast CPU utilization values (capping at 0.0 to 1.0 for progress bar scale)
-                if name_to_use not in metrics_cache:
-                    metrics_cache[name_to_use] = {}
-                metrics_cache[name_to_use]["container.cpu.utilization"] = realtime_cpu_percentage / 100.0
-                
-                await manager.broadcast({
-                    "container": name_to_use,
-                    "metric": "container.cpu.utilization",
-                    "value": realtime_cpu_percentage / 100.0
-                })
+                # Append computed CPU utilization value to processed inputs list
+                processed_inputs.append((name_to_use, "container.cpu.utilization", realtime_cpu_percentage))
             
-            # Cache Management: Save baseline values for the next scrape loop
             container_history[cid] = (curr_cpu, curr_sys)
+
+    # Process sliding windows and execute analytical engines
+    now_ts = time.time()
+    for container, metric, value in processed_inputs:
+        history_key = (container, metric)
+        if history_key not in metrics_history:
+            metrics_history[history_key] = deque(maxlen=60)
+            
+        # Append point to the front of deque
+        metrics_history[history_key].appendleft((now_ts, value))
+        
+        is_anomalous = False
+        z_score_val = None
+        time_to_failure_val = None
+
+        try:
+            # Engine A: Linear Intercept Forecaster (Memory Metrics)
+            if metric in ENGINE_A_METRICS:
+                # We require at least 2 points to perform linear regression
+                if len(metrics_history[history_key]) >= 2:
+                    m, b = calculate_least_squares(metrics_history[history_key])
+                    memory_slopes_tracker[history_key] = m
+                    
+                    if metric == "container.memory.percent":
+                        limit = 100.0
+                    else:
+                        limit = memory_limits.get(container, 8 * 1024 * 1024 * 1024) # default to 8GB if limit is unknown
+                    
+                    # Active consumption leak (growth)
+                    if m > 0:
+                        if limit > b:
+                            # Seconds to failure from relative current time 0
+                            ttf = (limit - b) / m
+                            if ttf <= 900:  # Predicted failure within 15 minutes (900 seconds)
+                                is_anomalous = True
+                                time_to_failure_val = ttf
+                                oom_predictions[history_key] = ttf
+                        else:
+                            # Ceil already breached
+                            is_anomalous = True
+                            time_to_failure_val = 0.0
+                            oom_predictions[history_key] = 0.0
+                    else:
+                        # Clear stale OOM warnings if slope is negative/flat
+                        oom_predictions.pop(history_key, None)
+                else:
+                    memory_slopes_tracker[history_key] = 0.0
+
+            # Engine B: Stabilized Volatile Anomaly Detector (Fluctuating Wave Metrics)
+            elif metric in ENGINE_B_METRICS:
+                points = list(metrics_history[history_key])
+                n = len(points)
+                if n >= 2:
+                    y_values = [p[1] for p in points]
+                    mean_val = sum(y_values) / n
+                    variance = sum((y - mean_val) ** 2 for y in y_values) / n
+                    std_dev = math.sqrt(variance)
+                    
+                    # Dynamic Noise Floor Rule: prevents alert hypersensitivity on low-traffic/idle states
+                    if "bytes" in metric and std_dev < 100000.0:  # 100 KB/s floor for bytes
+                        std_dev = 100000.0
+                    elif "utilization" in metric and std_dev < 5.0:  # 5% CPU floor
+                        std_dev = 5.0
+                    elif "dropped" in metric and std_dev < 5.0:  # 5 dropped packets floor
+                        std_dev = 5.0
+                    
+                    # Antigravity Math Stabilization Rule (prevents ZeroDivisionError using epsilon safety floor)
+                    z_score_val = (value - mean_val) / (std_dev + 0.0001)
+                    z_scores_tracker[history_key] = z_score_val
+                    
+                    if abs(z_score_val) > 3.0:
+                        is_anomalous = True
+                else:
+                    z_scores_tracker[history_key] = 0.0
+
+            # Engine C: Consecutive Validation Gate
+            if is_anomalous:
+                alert_counters[history_key] = alert_counters.get(history_key, 0) + 1
+                if alert_counters[history_key] >= 3:
+                    alert_states[history_key] = "CRITICAL_ALERT"
+                else:
+                    alert_states[history_key] = "PENDING_ANOMALY"
+            else:
+                alert_counters[history_key] = 0
+                alert_states[history_key] = "HEALTHY"
+                oom_predictions.pop(history_key, None)
+
+            # Save to Cache with metadata parameters
+            if container not in metrics_cache:
+                metrics_cache[container] = {}
+                
+            status = alert_states[history_key]
+            z_val = z_scores_tracker.get(history_key) if metric in ENGINE_B_METRICS else None
+            ttf_val = oom_predictions.get(history_key) if metric in ENGINE_A_METRICS else None
+            slope_val = memory_slopes_tracker.get(history_key) if metric in ENGINE_A_METRICS else None
+            
+            metrics_cache[container][metric] = {
+                "value": value,
+                "anomaly_status": status,
+                "z_score": z_val,
+                "time_to_failure": ttf_val,
+                "slope": slope_val
+            }
+
+            # Terminal printing for visibility
+            if status != "HEALTHY":
+                warn_lbl = "PENDING" if status == "PENDING_ANOMALY" else "CRITICAL"
+                if ttf_val is not None:
+                    mins = int(ttf_val // 60)
+                    secs = int(ttf_val % 60)
+                    print(f"⚠️ [{warn_lbl} OOM PREDICTION] Service: {container} | Metric: {metric} | Crash in {mins}m {secs}s", flush=True)
+                elif z_val is not None:
+                    print(f"⚡ [{warn_lbl} ANOMALY DETECTED] Service: {container} | Metric: {metric} | Dev: {z_val:+.1f} Z-Score", flush=True)
+
+            # Broadcast the metrics update frame to UI via WebSockets
+            await manager.broadcast({
+                "container": container,
+                "metric": metric,
+                "value": value,
+                "anomaly_status": status,
+                "z_score": z_val,
+                "time_to_failure": ttf_val,
+                "slope": slope_val
+            })
+        except Exception as e:
+            print(f"Error processing analytics for {container} - {metric}: {str(e)}", flush=True)
+            continue
 
     return {"status": "success"}
 

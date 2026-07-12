@@ -8,27 +8,17 @@ processors:
     timeout: 1s
 
 exporters:
-  # STREAM A: Your working local watcher script
   otlphttp/watcher:
     endpoint: http://host.docker.internal:8000/v1/metrics
     encoding: json
     compression: none
-
-  # STREAM B: Your new free New Relic cloud stream
-  otlphttp/newrelic:
-    endpoint: https://otlp.nr-data.net
-    headers:
-      # Paste your free tier INGEST - LICENSE key here
-      api-key: "3171a221007c46ff4ab67f08567039a6ab3aNRAL"
-      
 
 service:
   pipelines:
     metrics:
       receivers: [docker_stats]
       processors: [batch]
-      # Tell OTel to execute both streams simultaneously
-      exporters: [otlphttp/watcher, otlphttp/newrelic]
+      exporters: [otlphttp/watcher]
   telemetry:
     logs:
       level: info
