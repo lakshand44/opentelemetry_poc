@@ -8,6 +8,7 @@ import math
 import asyncio
 from collections import deque
 from typing import List, Dict, Tuple
+import sqlite3
 
 app = FastAPI(title="Watcher Realtime AIOps Dashboard")
 
@@ -69,6 +70,78 @@ z_scores_tracker: Dict[Tuple[str, str], float] = {}
 # Memory leak slope rate tracking (Engine A)
 # Key: (container_name, metric_name) -> float (slope per second)
 memory_slopes_tracker: Dict[Tuple[str, str], float] = {}
+
+DB_FILE = "watcher_observability.db"
+
+def init_db():
+    conn = sqlite3.connect(DB_FILE)
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA synchronous=NORMAL;")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS container_telemetry (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp REAL,
+            container TEXT,
+            metric TEXT,
+            value REAL
+        );
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS anomaly_alerts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp REAL,
+            container TEXT,
+            metric TEXT,
+            status TEXT,
+            z_score REAL,
+            time_to_failure REAL,
+            slope REAL,
+            message TEXT
+        );
+    """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_telemetry_search 
+        ON container_telemetry (container, metric, timestamp);
+    """)
+    conn.commit()
+    conn.close()
+
+def restore_telemetry_cache():
+    init_db()
+    conn = sqlite3.connect(DB_FILE)
+    cursor = conn.cursor()
+    cutoff_time = time.time() - 60.0
+    cursor.execute("""
+        SELECT container, metric, timestamp, value 
+        FROM container_telemetry 
+        WHERE timestamp >= ? 
+        ORDER BY timestamp ASC;
+    """, (cutoff_time,))
+    rows = cursor.fetchall()
+    conn.close()
+    
+    rehydrated_count = 0
+    for container, metric, ts, val in rows:
+        key = (container, metric)
+        if key not in metrics_history:
+            metrics_history[key] = deque(maxlen=60)
+        metrics_history[key].appendleft((ts, val))
+        
+        if container not in metrics_cache:
+            metrics_cache[container] = {}
+        metrics_cache[container][metric] = {
+            "value": val,
+            "anomaly_status": "HEALTHY",
+            "z_score": None,
+            "time_to_failure": None,
+            "slope": None
+        }
+        rehydrated_count += 1
+    if rehydrated_count > 0:
+        print(f"[DATABASE RECOVERY] Rehydrated {rehydrated_count} metric points into sliding memory caches.", flush=True)
+
+# Rehydrate memory states on startup
+restore_telemetry_cache()
 
 # Target metric categories
 ENGINE_A_METRICS = {
@@ -936,6 +1009,10 @@ async def receive_metrics(request: Request):
                 alert_states[history_key] = "HEALTHY"
                 oom_predictions.pop(history_key, None)
 
+            previous_status = "HEALTHY"
+            if container in metrics_cache and metric in metrics_cache[container]:
+                previous_status = metrics_cache[container][metric].get("anomaly_status", "HEALTHY")
+
             # Save to Cache with metadata parameters
             if container not in metrics_cache:
                 metrics_cache[container] = {}
@@ -952,6 +1029,59 @@ async def receive_metrics(request: Request):
                 "time_to_failure": ttf_val,
                 "slope": slope_val
             }
+
+            # Alert Transition Database Logging (Only log CRITICAL_ALERT and its recovery)
+            should_log = False
+            log_status = status
+            
+            if status == "CRITICAL_ALERT" and previous_status != "CRITICAL_ALERT":
+                should_log = True
+                log_status = "CRITICAL_ALERT"
+            elif status == "HEALTHY" and previous_status == "CRITICAL_ALERT":
+                should_log = True
+                log_status = "RECOVERED"
+                
+            if should_log:
+                try:
+                    conn = sqlite3.connect(DB_FILE)
+                    conn.execute("PRAGMA journal_mode=WAL;")
+                    conn.execute("PRAGMA synchronous=NORMAL;")
+                    
+                    # Generate natural language message matching UI output format
+                    clean_metric_name = metric.split('.')[-1]
+                    if "cpu" in clean_metric_name:
+                        metric_desc = "CPU workload"
+                    elif "rx_bytes" in clean_metric_name or "rx bytes" in clean_metric_name:
+                        metric_desc = "incoming network traffic"
+                    elif "tx_bytes" in clean_metric_name or "tx bytes" in clean_metric_name:
+                        metric_desc = "outgoing network traffic"
+                    elif "dropped" in clean_metric_name:
+                        metric_desc = "network packet drops rate"
+                    elif "blockio" in clean_metric_name or "read/write" in clean_metric_name:
+                        metric_desc = "disk read/write rate"
+                    else:
+                        metric_desc = clean_metric_name
+                        
+                    if log_status == "RECOVERED":
+                        msg = f"Recovered: The service '{container}' has returned to normal operations. The critical alert on its {metric_desc} has been cleared."
+                    else:
+                        if ttf_val is not None:
+                            mins = int(ttf_val // 60)
+                            secs = int(ttf_val % 60)
+                            time_str = f"{mins} minutes and {secs} seconds" if mins > 0 else f"{secs} seconds"
+                            msg = f"Critical Alert: The service '{container}' is leaking memory and projected to crash in {time_str}!"
+                        else:
+                            direction = "surge" if (z_val and z_val >= 0) else "drop"
+                            msg = f"Critical Alert: The service '{container}' is experiencing an extreme, sustained {direction} in its {metric_desc}."
+                    
+                    conn.execute("""
+                        INSERT INTO anomaly_alerts (timestamp, container, metric, status, z_score, time_to_failure, slope, message)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+                    """, (now_ts, container, metric, log_status, z_val, ttf_val, slope_val, msg))
+                    conn.commit()
+                    conn.close()
+                except Exception as db_err:
+                    print(f"Database error writing alert log: {str(db_err)}", flush=True)
 
             # Terminal printing for visibility
             if status != "HEALTHY":
@@ -976,6 +1106,30 @@ async def receive_metrics(request: Request):
         except Exception as e:
             print(f"Error processing analytics for {container} - {metric}: {str(e)}", flush=True)
             continue
+
+    # Bulk transaction write of raw telemetry to SQLite & run 2-day TTL pruning
+    if processed_inputs:
+        try:
+            conn = sqlite3.connect(DB_FILE)
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA synchronous=NORMAL;")
+            cursor = conn.cursor()
+            
+            # Insert telemetry points
+            insert_data = [(now_ts, c, m, v) for c, m, v in processed_inputs]
+            cursor.executemany("""
+                INSERT INTO container_telemetry (timestamp, container, metric, value) 
+                VALUES (?, ?, ?, ?);
+            """, insert_data)
+            
+            # Prune metrics older than 2 days (172,800 seconds)
+            retention_cutoff = now_ts - 172800
+            cursor.execute("DELETE FROM container_telemetry WHERE timestamp < ?;", (retention_cutoff,))
+            
+            conn.commit()
+            conn.close()
+        except Exception as db_err:
+            print(f"Database error writing telemetry metrics: {str(db_err)}", flush=True)
 
     return {"status": "success"}
 
