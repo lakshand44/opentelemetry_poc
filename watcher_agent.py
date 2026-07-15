@@ -56,7 +56,7 @@ memory_limits: Dict[str, float] = {}
 alert_counters: Dict[Tuple[str, str], int] = {}
 
 # Active alert status states
-# Key: (container_name, metric_name) -> "HEALTHY" / "PENDING_ANOMALY" / "CRITICAL_ALERT"
+# Key: (container_name, metric_name) -> "HEALTHY" / "PENDING_ANOMALY" / "PENDING_DECAY" / "CRITICAL_ALERT"
 alert_states: Dict[Tuple[str, str], str] = {}
 
 # OOM impending warning states (Seconds to failure)
@@ -70,6 +70,92 @@ z_scores_tracker: Dict[Tuple[str, str], float] = {}
 # Memory leak slope rate tracking (Engine A)
 # Key: (container_name, metric_name) -> float (slope per second)
 memory_slopes_tracker: Dict[Tuple[str, str], float] = {}
+
+# Holt's linear trend parameters tracking (Engine A)
+# Key: (container_name, metric_name) -> {"level": float, "trend": float, "last_trend": float}
+holt_states: Dict[Tuple[str, str], Dict[str, float]] = {}
+
+# Network byte history tracking for rate calculation
+# Key: (container_name, metric_name) -> (prev_bytes_val, prev_timestamp)
+network_history: Dict[Tuple[str, str], Tuple[float, float]] = {}
+
+# Localized Time-of-Day Context Matrix stub
+# Key: (container_name, metric_name, slot_index) -> (mu_long, sigma_long)
+TOD_CONTEXT_MATRIX: Dict[Tuple[str, str, int], Tuple[float, float]] = {}
+
+def get_time_of_day_context(container: str, metric: str, current_time: float) -> Tuple[float, float]:
+    # Calculate 30-minute localized historical time-of-day slot (0-47)
+    time_struct = time.localtime(current_time)
+    slot = (time_struct.tm_hour * 60 + time_struct.tm_min) // 30
+    
+    matrix_key = (container, metric, slot)
+    if matrix_key in TOD_CONTEXT_MATRIX:
+        return TOD_CONTEXT_MATRIX[matrix_key]
+        
+    # Fallback block: query database for history excluding the last 60 seconds of spikes
+    cutoff_recent = current_time - 60.0
+    cutoff_old = current_time - 7200.0 # 2-hour window
+    
+    try:
+        conn = sqlite3.connect(DB_FILE)
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT value FROM container_telemetry
+            WHERE container = ? AND metric = ? AND timestamp >= ? AND timestamp < ?
+        """, (container, metric, cutoff_old, cutoff_recent))
+        rows = cursor.fetchall()
+        conn.close()
+    except Exception as e:
+        print(f"Error querying telemetry baseline from DB: {str(e)}", flush=True)
+        rows = []
+        
+    if len(rows) >= 10:
+        values = [r[0] for r in rows]
+        n = len(values)
+        mu = sum(values) / n
+        variance = sum((x - mu) ** 2 for x in values) / n
+        sigma = math.sqrt(variance)
+        return mu, sigma
+    else:
+        # Defaults if insufficient history
+        if "cpu.utilization" in metric:
+            return 20.0, 10.0
+        elif "dropped" in metric:
+            return 0.0, 1.0
+        elif "bytes" in metric:
+            return 100000.0, 50000.0
+        else:
+            return 0.0, 1.0
+
+def update_holt_trend(container: str, metric: str, value: float, timestamp: float) -> Tuple[float, float]:
+    key = (container, metric)
+    if key not in holt_states:
+        holt_states[key] = {
+            "level": value,
+            "trend": 0.0,
+            "last_trend": 0.0
+        }
+        return value, 0.0
+    
+    state = holt_states[key]
+    L_prev = state["level"]
+    T_prev = state["trend"]
+    
+    alpha = 0.5
+    beta = 0.5
+    L_t = alpha * value + (1.0 - alpha) * (L_prev + T_prev)
+    T_t = beta * (L_t - L_prev) + (1.0 - beta) * T_prev
+    
+    # Monotonicity & Trend Sanity Filtering using sliding history
+    if len(metrics_history[key]) >= 5:
+        raw_t_minus_4 = metrics_history[key][4][1]
+        if value >= raw_t_minus_4 and T_t < 0.0:
+            T_t = 0.01
+            
+    state["level"] = L_t
+    state["last_trend"] = T_prev
+    state["trend"] = T_t
+    return L_t, T_t
 
 DB_FILE = "watcher_observability.db"
 
@@ -127,21 +213,53 @@ def restore_telemetry_cache():
             metrics_history[key] = deque(maxlen=60)
         metrics_history[key].appendleft((ts, val))
         
+        # Warm up Holt states and network history for rehydration
+        z_val = None
+        ttf_val = None
+        slope_val = None
+        status = "HEALTHY"
+        
+        if metric in ENGINE_A_METRICS:
+            L_t, T_t = update_holt_trend(container, metric, val, ts)
+            slope_val = T_t
+            if metric == "container.memory.percent":
+                limit = 100.0
+            else:
+                limit = memory_limits.get(container, 8.0 * 1024 * 1024 * 1024)
+            if T_t > 0.0:
+                ttf_val = (limit - L_t) / T_t
+                ttf_val = max(0.0, ttf_val)
+                if ttf_val == float('inf'):
+                    ttf_val = None
+            else:
+                ttf_val = None
+            
+        elif metric in ENGINE_B_METRICS:
+            points = list(metrics_history[key])
+            n = len(points)
+            if n >= 2:
+                y_vals = [p[1] for p in points]
+                mu = sum(y_vals) / n
+                var = sum((x - mu) ** 2 for x in y_vals) / n
+                sigma = math.sqrt(var)
+                z_val = (val - mu) / (sigma + 0.0001)
+                
+            if metric in ("container.network.io.usage.rx_bytes", "container.network.io.usage.tx_bytes"):
+                network_history[key] = (val, ts)
+        
         if container not in metrics_cache:
             metrics_cache[container] = {}
         metrics_cache[container][metric] = {
             "value": val,
-            "anomaly_status": "HEALTHY",
-            "z_score": None,
-            "time_to_failure": None,
-            "slope": None
+            "anomaly_status": status,
+            "z_score": z_val,
+            "time_to_failure": ttf_val,
+            "slope": slope_val
         }
         rehydrated_count += 1
+        
     if rehydrated_count > 0:
-        print(f"[DATABASE RECOVERY] Rehydrated {rehydrated_count} metric points into sliding memory caches.", flush=True)
-
-# Rehydrate memory states on startup
-restore_telemetry_cache()
+        print(f"[DATABASE RECOVERY] Rehydrated {rehydrated_count} metric points into sliding memory caches & Holt's/network trackers.", flush=True)
 
 # Target metric categories
 ENGINE_A_METRICS = {
@@ -158,6 +276,9 @@ ENGINE_B_METRICS = {
     "container.network.io.usage.tx_dropped",
     "container.blockio.io_service_bytes_recursive"
 }
+
+# Rehydrate memory states on startup
+restore_telemetry_cache()
 
 HTML_CONTENT = """
 <!DOCTYPE html>
@@ -665,6 +786,10 @@ HTML_CONTENT = """
                 metricDesc = "memory usage";
             }
 
+            if (mInfo.status === 'PENDING_DECAY') {
+                return `⏳ <strong>Deceleration Notice:</strong> The service <strong>"${container}"</strong> is near resource limits, but growth rate is decelerating (stabilizing).`;
+            }
+
             if (mInfo.time_to_failure !== null && mInfo.time_to_failure !== undefined) {
                 const mins = Math.floor(mInfo.time_to_failure / 60);
                 const secs = Math.floor(mInfo.time_to_failure % 60);
@@ -706,7 +831,7 @@ HTML_CONTENT = """
                         div.className = 'alert-item critical';
                         div.innerHTML = `<span>${getNaturalLanguageMessage(container, metric, mInfo, true)}</span>`;
                         alertList.appendChild(div);
-                    } else if (mInfo.status === 'PENDING_ANOMALY') {
+                    } else if (mInfo.status === 'PENDING_ANOMALY' || mInfo.status === 'PENDING_DECAY') {
                         if (cardOverallStatus !== 'CRITICAL') {
                             cardOverallStatus = 'PENDING';
                         }
@@ -768,34 +893,7 @@ def get_attributes(obj):
             attrs[key] = extract_attribute_value(val_obj)
     return attrs
 
-def calculate_least_squares(history_deque) -> Tuple[float, float]:
-    """
-    Perform a least-squares linear regression (y = mx + b) over history deque points.
-    We convert timestamps relative to the latest point to prevent float underflow/overflow.
-    """
-    points = list(history_deque)
-    N = len(points)
-    if N < 2:
-        return 0.0, 0.0
-    
-    # The latest point is at index 0 because we prepend via appendleft()
-    T_latest = points[0][0]
-    
-    x = [p[0] - T_latest for p in points]
-    y = [p[1] for p in points]
-    
-    mean_x = sum(x) / N
-    mean_y = sum(y) / N
-    
-    num = sum((x[i] - mean_x) * (y[i] - mean_y) for i in range(N))
-    den = sum((x[i] - mean_x) ** 2 for i in range(N))
-    
-    if den == 0:
-        return 0.0, mean_y
-        
-    m = num / den
-    b = mean_y - m * mean_x
-    return m, b
+
 
 @app.get("/", response_class=HTMLResponse)
 async def get_dashboard():
@@ -920,7 +1018,6 @@ async def receive_metrics(request: Request):
                 
                 # Append computed CPU utilization value to processed inputs list
                 processed_inputs.append((name_to_use, "container.cpu.utilization", realtime_cpu_percentage))
-            
             container_history[cid] = (curr_cpu, curr_sys)
 
     # Process sliding windows and execute analytical engines
@@ -936,41 +1033,34 @@ async def receive_metrics(request: Request):
         is_anomalous = False
         z_score_val = None
         time_to_failure_val = None
+        slope_val = None
+        absolute_breached = False
 
         try:
-            # Engine A: Linear Intercept Forecaster (Memory Metrics)
+            # Pathway 1: Memory Metrics (Engine A)
             if metric in ENGINE_A_METRICS:
-                # We require at least 2 points to perform linear regression
-                if len(metrics_history[history_key]) >= 2:
-                    m, b = calculate_least_squares(metrics_history[history_key])
-                    memory_slopes_tracker[history_key] = m
-                    
-                    if metric == "container.memory.percent":
-                        limit = 100.0
-                    else:
-                        limit = memory_limits.get(container, 8 * 1024 * 1024 * 1024) # default to 8GB if limit is unknown
-                    
-                    # Active consumption leak (growth)
-                    if m > 0:
-                        if limit > b:
-                            # Seconds to failure from relative current time 0
-                            ttf = (limit - b) / m
-                            if ttf <= 900:  # Predicted failure within 15 minutes (900 seconds)
-                                is_anomalous = True
-                                time_to_failure_val = ttf
-                                oom_predictions[history_key] = ttf
-                        else:
-                            # Ceil already breached
-                            is_anomalous = True
-                            time_to_failure_val = 0.0
-                            oom_predictions[history_key] = 0.0
-                    else:
-                        # Clear stale OOM warnings if slope is negative/flat
-                        oom_predictions.pop(history_key, None)
+                L_t, T_t = update_holt_trend(container, metric, value, now_ts)
+                slope_val = T_t
+                memory_slopes_tracker[history_key] = T_t
+                
+                if metric == "container.memory.percent":
+                    limit = 100.0
                 else:
-                    memory_slopes_tracker[history_key] = 0.0
+                    limit = memory_limits.get(container, 8.0 * 1024 * 1024 * 1024)
+                
+                # TTF Calculation
+                if T_t > 0.0:
+                    time_to_failure_val = (limit - L_t) / T_t
+                    time_to_failure_val = max(0.0, time_to_failure_val)
+                else:
+                    time_to_failure_val = float('inf')
+                
+                oom_predictions[history_key] = time_to_failure_val
+                
+                # Layer B Memory Condition: (Level >= 90% Limit) OR (TTF < 900 seconds)
+                is_anomalous = (L_t >= 0.90 * limit) or (time_to_failure_val < 900.0)
 
-            # Engine B: Stabilized Volatile Anomaly Detector (Fluctuating Wave Metrics)
+            # Pathway 2: Volatile Metrics (Engine B)
             elif metric in ENGINE_B_METRICS:
                 points = list(metrics_history[history_key])
                 n = len(points)
@@ -988,40 +1078,110 @@ async def receive_metrics(request: Request):
                     elif "dropped" in metric and std_dev < 5.0:  # 5 dropped packets floor
                         std_dev = 5.0
                     
-                    # Antigravity Math Stabilization Rule (prevents ZeroDivisionError using epsilon safety floor)
+                    # Insulated Z-Score with division epsilon floor safety
                     z_score_val = (value - mean_val) / (std_dev + 0.0001)
                     z_scores_tracker[history_key] = z_score_val
-                    
-                    if abs(z_score_val) > 3.0:
-                        is_anomalous = True
                 else:
+                    z_score_val = 0.0
                     z_scores_tracker[history_key] = 0.0
+                
+                # Dual-Signal Saturation Engine
+                if metric == "container.cpu.utilization":
+                    if value >= 85.0:
+                        absolute_breached = True
+                elif metric in ("container.network.io.usage.rx_bytes", "container.network.io.usage.tx_bytes"):
+                    rate = 0.0
+                    if history_key in network_history:
+                        prev_val, prev_ts = network_history[history_key]
+                        delta_val = value - prev_val
+                        delta_t = now_ts - prev_ts
+                        if delta_t > 0.0:
+                            rate = max(0.0, delta_val / delta_t)
+                    network_history[history_key] = (value, now_ts)
+                    
+                    # Compute network capacity utilization against default 100 MB/s limit
+                    network_capacity_limit = 100.0 * 1024.0 * 1024.0
+                    capacity_util = rate / network_capacity_limit
+                    if capacity_util >= 0.90:
+                        absolute_breached = True
+                
+                # Layer B Volatile Condition: (Absolute Z-score > 3.0) OR (Absolute Saturation Floor Breached)
+                is_anomalous = (abs(z_score_val) > 3.0) or absolute_breached
 
-            # Engine C: Consecutive Validation Gate
-            if is_anomalous:
-                alert_counters[history_key] = alert_counters.get(history_key, 0) + 1
-                if alert_counters[history_key] >= 3:
-                    alert_states[history_key] = "CRITICAL_ALERT"
+            # Engine C Governor Logic
+            # Layer A: Proximity-Based Adaptive Debouncing (Determine Required Ticks)
+            required_ticks = 3
+            if metric in ENGINE_A_METRICS:
+                state = holt_states.get(history_key)
+                L_t = state["level"] if state else value
+                if metric == "container.memory.percent":
+                    limit = 100.0
                 else:
-                    alert_states[history_key] = "PENDING_ANOMALY"
-            else:
-                alert_counters[history_key] = 0
-                alert_states[history_key] = "HEALTHY"
-                oom_predictions.pop(history_key, None)
+                    limit = memory_limits.get(container, 8.0 * 1024 * 1024 * 1024)
+                if L_t >= 0.90 * limit:
+                    required_ticks = 1
+                else:
+                    required_ticks = 3
+            elif metric == "container.cpu.utilization":
+                if value >= 85.0:
+                    required_ticks = 3
+                else:
+                    required_ticks = 10
+            elif metric in ("container.network.io.usage.rx_bytes", "container.network.io.usage.tx_bytes"):
+                rate = 0.0
+                if history_key in network_history:
+                    prev_val, prev_ts = network_history[history_key]
+                    delta_val = value - prev_val
+                    delta_t = now_ts - prev_ts
+                    if delta_t > 0.0:
+                        rate = max(0.0, delta_val / delta_t)
+                network_capacity_limit = 100.0 * 1024.0 * 1024.0
+                capacity_util = rate / network_capacity_limit
+                if capacity_util >= 0.90:
+                    required_ticks = 2
+                else:
+                    required_ticks = 3
 
+            # Layer C: Trend Deceleration Override Gate (Step-Plateau Suppressor)
+            # Layer D: State Promotion & Flicker Control
             previous_status = "HEALTHY"
             if container in metrics_cache and metric in metrics_cache[container]:
                 previous_status = metrics_cache[container][metric].get("anomaly_status", "HEALTHY")
 
-            # Save to Cache with metadata parameters
+            status = "HEALTHY"
+            if is_anomalous:
+                if metric in ENGINE_A_METRICS:
+                    state = holt_states.get(history_key)
+                    T_t = state["trend"] if state else 0.0
+                    T_prev = state["last_trend"] if state else 0.0
+                    
+                    if T_t < T_prev and L_t < 0.90 * limit:
+                        status = "PENDING_DECAY"
+                    else:
+                        alert_counters[history_key] = alert_counters.get(history_key, 0) + 1
+                        if alert_counters[history_key] >= required_ticks:
+                            status = "CRITICAL_ALERT"
+                        else:
+                            status = "PENDING_ANOMALY"
+                else:
+                    alert_counters[history_key] = alert_counters.get(history_key, 0) + 1
+                    if alert_counters[history_key] >= required_ticks:
+                        status = "CRITICAL_ALERT"
+                    else:
+                        status = "PENDING_ANOMALY"
+            else:
+                alert_counters[history_key] = 0
+                status = "HEALTHY"
+                oom_predictions.pop(history_key, None)
+
+            alert_states[history_key] = status
+            
+            # Save to Cache with metadata parameters (cleanly clamp time_to_failure and avoid Infinity in JSON)
+            z_val = z_score_val if metric in ENGINE_B_METRICS else None
+            ttf_val = None if (time_to_failure_val is None or time_to_failure_val == float('inf')) else time_to_failure_val
+            
             if container not in metrics_cache:
                 metrics_cache[container] = {}
-                
-            status = alert_states[history_key]
-            z_val = z_scores_tracker.get(history_key) if metric in ENGINE_B_METRICS else None
-            ttf_val = oom_predictions.get(history_key) if metric in ENGINE_A_METRICS else None
-            slope_val = memory_slopes_tracker.get(history_key) if metric in ENGINE_A_METRICS else None
-            
             metrics_cache[container][metric] = {
                 "value": value,
                 "anomaly_status": status,
@@ -1072,7 +1232,10 @@ async def receive_metrics(request: Request):
                             msg = f"Critical Alert: The service '{container}' is leaking memory and projected to crash in {time_str}!"
                         else:
                             direction = "surge" if (z_val and z_val >= 0) else "drop"
-                            msg = f"Critical Alert: The service '{container}' is experiencing an extreme, sustained {direction} in its {metric_desc}."
+                            if absolute_breached:
+                                msg = f"Critical Alert: The service '{container}' has breached its absolute resource utilization limits on its {metric_desc}."
+                            else:
+                                msg = f"Critical Alert: The service '{container}' is experiencing an extreme, sustained {direction} in its {metric_desc}."
                     
                     conn.execute("""
                         INSERT INTO anomaly_alerts (timestamp, container, metric, status, z_score, time_to_failure, slope, message)
@@ -1085,13 +1248,15 @@ async def receive_metrics(request: Request):
 
             # Terminal printing for visibility
             if status != "HEALTHY":
-                warn_lbl = "PENDING" if status == "PENDING_ANOMALY" else "CRITICAL"
+                warn_lbl = status
                 if ttf_val is not None:
                     mins = int(ttf_val // 60)
                     secs = int(ttf_val % 60)
                     print(f"⚠️ [{warn_lbl} OOM PREDICTION] Service: {container} | Metric: {metric} | Crash in {mins}m {secs}s", flush=True)
                 elif z_val is not None:
                     print(f"⚡ [{warn_lbl} ANOMALY DETECTED] Service: {container} | Metric: {metric} | Dev: {z_val:+.1f} Z-Score", flush=True)
+                else:
+                    print(f"⚠️ [{warn_lbl} ANOMALY DETECTED] Service: {container} | Metric: {metric}", flush=True)
 
             # Broadcast the metrics update frame to UI via WebSockets
             await manager.broadcast({
