@@ -13,6 +13,75 @@ The pipeline consists of the following components:
 4.  **Uvicorn & WebSockets**: Broadcasts updates instantly to the HTML/CSS dark-mode dashboard.
 5.  **SQLite Persistence Layer**: Persists metrics and logs alert transitions with standard deviation indexes.
 
+### Data Flow Diagram
+```
+                  ┌─────────────────────────────────────┐
+                  │        Docker Daemon Socket         │
+                  └──────────────────┬──────────────────┘
+                                     │ (Scrapes stats every 2s)
+                                     ▼
+                  ┌─────────────────────────────────────┐
+                  │       OpenTelemetry Collector       │
+                  └──────────────────┬──────────────────┘
+                                     │ (Batches & POSTs JSON)
+                                     ▼
+┌────────────────────────────────────────────────────────────────────────┐
+│                        FastAPI RECEIVER AGENT                          │
+│                                                                        │
+│  1. Ingestion Endpoint (/v1/metrics)                                   │
+│  2. Exclude OTel Collector Telemetry (Self-Filtering)                  │
+│  3. Calculate Delta CPU Utilization (Scaling Raw CPU Counters)          │
+└────────────────────────────────────┬───────────────────────────────────┘
+                                     │
+                                     ▼
+                   ┌───────────────────────────────────┐
+                   │    Bulk SQLite Ingestion Batch    │
+                   │ (Write to container_telemetry DB) │
+                   └─────────────────┬─────────────────┘
+                                     │
+             ┌───────────────────────┴───────────────────────┐
+             │ [Evaluate Metrics & Route to Engine Paths]     │
+             └───────┬───────────────────────────────┬───────┘
+                     │                               │
+       (Memory Metrics)                    (Volatile Metrics)
+             ▼                               ▼
+┌───────────────────────────────┐   ┌────────────────────────────────┐
+│   ENGINE A: OOM FORECASTER    │   │  ENGINE B: VOLATILITY DETECTOR │
+│                               │   │                                │
+│ 1. Double Holt's Smoothing    │   │ 1. Query Time-of-Day Context   │
+│ 2. Monotonicity Trend Clamp   │   │    from SQLite (last 2 hours)  │
+│    (T-4 raw check)            │   │ 2. Apply Volatility Noise Floor│
+│ 3. Least-Squares Regression   │   │    (100KB/s net, 5% CPU floor) │
+│    slope (m) & intercept (b)  │   │ 3. Compute Insulated Z-Score   │
+│ 4. Compute Time-to-Failure    │   │    (Positive surges only)      │
+└────────────┬──────────────────┘   └───────────────┬────────────────┘
+             │                                      │
+             └───────────────────┬──────────────────┘
+                                 │ (Passes Anomaly Flag: True/False)
+                                 ▼
+┌────────────────────────────────────────────────────────────────────────┐
+│                      ENGINE C: GOVERNOR VALIDATION                     │
+│                                                                        │
+│ 1. Proximity-Based Adaptive Debouncer (Dynamic Required Ticks):        │
+│    - Memory >= 90% Limit -> 1 Tick | CPU >= 85% -> 3 Ticks             │
+│ 2. Step-Function Plateau Suppressor:                                   │
+│    - If memory trend decelerates (T_t < T_prev), trap in PENDING_DECAY │
+│ 3. Flicker-Free State Transition Manager:                              │
+│    - HEALTHY -> PENDING_ANOMALY -> CRITICAL_ALERT                      │
+└────────────────────────────────────┬───────────────────────────────────┘
+                                     │
+                                     ▼
+┌────────────────────────────────────────────────────────────────────────┐
+│                        CACHE, BROADCAST & AUDIT                        │
+│                                                                        │
+│ 1. Save to in-memory Cache                                             │
+│ 2. Broadcast via WebSockets -> Dashboard UI                            │
+│ 3. If state transitions (CRITICAL_ALERT or RECOVERED):                 │
+│    - Log natural language incident report in SQLite anomaly_alerts DB   │
+│ 4. Run SQLite 2-Day TTL Pruning                                        │
+└────────────────────────────────────────────────────────────────────────┘
+```
+
 ---
 
 ## 2. Telemetry Preprocessing (CPU Delta calculation)
