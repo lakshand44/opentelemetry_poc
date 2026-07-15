@@ -1,159 +1,123 @@
 # Watcher AIOps Observability Pipeline
 
-This project is a real-time Predictive AIOps Observability Agent. It ingests container metrics streams from an OpenTelemetry (OTel) Collector, stores them in an optimized SQLite database, and runs real-time analytical math engines to predict Out-of-Memory (OOM) crashes and detect anomalies before they cause service downtime.
+This project implements a high-performance, real-time Predictive AIOps Observability Agent. It ingests container metrics streams from an OpenTelemetry (OTel) Collector, persists them to an optimized SQLite database, and runs real-time analytical math engines to predict Out-of-Memory (OOM) crashes and detect performance anomalies.
 
 ---
 
-## Core System Architecture
+## 1. Core Architecture Overview
 
-1.  **OTel Collector**: Gathers container metrics (CPU, Memory, Network, Disk I/O) from the system's Docker daemon and exports them via HTTP POST packets every 2 seconds to the Watcher Agent.
-2.  **FastAPI Receiver**: Parses incoming OpenTelemetry JSON payloads, excludes collector telemetry, computes delta CPU metrics, and triggers the mathematical analytics pipeline.
-3.  **AIOps Engines**: Runs three real-time evaluation engines (Engine A, B, and C) to detect threat conditions and predict failures.
-4.  **Uvicorn & WebSockets**: Broadcasts real-time container metrics and alert statuses instantly to the frontend.
-5.  **SQLite Persistence Layer**: Writes raw telemetry and transition incident logs to a local database with a rolling retention policy.
-6.  **HTML/CSS Dashboard**: Displays a premium dark-themed UI showing real-time statistics, leak rates, and natural language alerts.
+The pipeline consists of the following components:
+1.  **OpenTelemetry Collector**: Scrapes docker socket stats every 2 seconds, batches them, and pushes metrics to the Watcher Agent via HTTP POST.
+2.  **FastAPI Metric Receiver**: Parses raw OTel JSON payloads, drops collector metrics, calculates CPU delta utilization, and runs the analytics loop.
+3.  **In-Memory Sliding Buffers**: Stores a rolling 60-second sliding queue (using Python's `collections.deque(maxlen=60)`) of metrics for real-time trend analysis.
+4.  **Uvicorn & WebSockets**: Broadcasts updates instantly to the HTML/CSS dark-mode dashboard.
+5.  **SQLite Persistence Layer**: Persists metrics and logs alert transitions with standard deviation indexes.
 
 ---
 
-## The Three Predictive AIOps Engines
+## 2. Telemetry Preprocessing (CPU Delta calculation)
 
-Telemetry metrics are routed through three independent mathematical engines:
+The OTel Collector sends raw cumulative CPU counters for the container (`usermode` and `kernelmode` in nanoseconds) and system CPU time. The Watcher Agent calculates true CPU utilization percent locally by computing the delta change between consecutive scrapes:
 
-```
-                  [ Incoming Metric ]
-                           │
-             ┌─────────────┴─────────────┐
-             ▼                           ▼
-      [ Engine A ]                [ Engine B ]
-    (Memory Metrics)          (Volatile Metrics)
-   Linear Regression           Z-Score Volatility
-   Least-Squares Slope          Noise Floor Filter
-             │                           │
-             └─────────────┬─────────────┘
-                           │ (Flagged Anomalous)
-                           ▼
-                    [ Engine C ]
-                 (Validation Gate)
-               3 Consecutive Seconds
-                           │
-                           ▼
-                  [ State Elevated ]
-             (PENDING -> CRITICAL Alert)
-```
+*   **Delta CPU**: `delta_cpu = (current_usermode + current_kernelmode) - (previous_usermode + previous_kernelmode)`
+*   **Delta System**: `delta_system = current_system - previous_system`
+*   **CPU Utilization**: `utilization = (delta_cpu / delta_system) * number_of_cores * 100.0`
+*   **Idle Threshold**: If the total `delta_cpu` is less than or equal to 1,000,000 nanoseconds (1 millisecond), it is forced to `0.0%` to filter out background operating system noise.
 
-### 1. Engine A: Linear Intercept Forecaster (OOM Predictor)
-Used for progressive resource consumption metrics:
-*   `container.memory.usage.total`
-*   `container.memory.percent`
-*   `container.memory.file`
+---
 
-#### How the Math Works:
-Engine A calculates a moving trend line of the last 60 seconds of data points using **Linear Least-Squares Regression**:
+## 3. Engine A: Holt's Linear Memory Forecaster (OOM Predictor)
+
+Engine A monitors memory metrics (`container.memory.usage.total`, `container.memory.percent`, `container.memory.file`) to predict if a container is leaking memory and when it will crash.
+
+### Step 1: Holt's Double Exponential Smoothing
+The raw memory metrics are smoothed using Holt's linear trend algorithm (with smoothing parameters alpha = 0.5, beta = 0.5) to separate the baseline level from the trend speed:
+
+*   **smoothed_level = alpha * current_value + (1.0 - alpha) * (previous_level + previous_trend)**
+*   **smoothed_trend = beta * (smoothed_level - previous_level) + (1.0 - beta) * previous_trend**
+
+### Step 2: Monotonicity Clamping Filter (Gap 2 Loophole Resolution)
+If a memory leak decelerates slightly, Holt's math can overshoot and calculate a temporary negative trend (downward slope), which would falsely clear a critical alert even while usage remains high.
+*   **The Guard**: The code checks the current memory value against the value from 4 seconds ago in history (`raw_t_minus_4`). 
+*   If `current_value >= raw_t_minus_4` (usage is non-decreasing) but the calculated trend speed is negative, the engine overrides the trend and clamps it to a minimum growth speed of **`0.01 bytes/sec`**. This prevents false negatives and keeps the OOM countdown timer alive.
+
+### Step 3: Least-Squares Slope Estimation
+To compute the Time-to-Failure (TTF), the engine runs a **Linear Least-Squares Regression** over the 60-second queue relative to the latest timestamp (Latest Time = 0):
 *   Equation: `y = m * x + b`
-*   **Slope (m)**: Represents the speed of the memory leak in bytes per second. If the slope is negative or flat, the container is safe.
+*   **Slope (m)**: Represents the growth rate of memory usage (bytes per second).
 *   **Intercept (b)**: Represents the smoothed current memory usage.
-*   **Time to Failure Prediction**: The engine finds the intersection point between the trend line and the container's hard memory limit:
-    `Seconds to Crash = (Memory Limit - Intercept) / Slope`
-*   If the time to crash is less than **15 minutes (900 seconds)**, the metric is flagged as anomalous.
+*   **Time-to-Failure Calculation**:
+    `Seconds to Crash (ttf) = (Memory Limit - Intercept) / Slope`
+*   If `Slope <= 0`, `ttf` is set to Infinity (no threat).
+*   If `ttf <= 900 seconds (15 minutes)`, the metric is flagged as anomalous.
 
 ---
 
-### 2. Engine B: Stabilized Volatile Anomaly Detector
-Used for rapidly fluctuating wave-like metrics:
-*   `container.cpu.utilization`
-*   `container.network.io.usage.rx_bytes` / `tx_bytes`
-*   `container.network.io.usage.rx_dropped` / `tx_dropped`
-*   `container.blockio.io_service_bytes_recursive`
+## 4. Engine B: Context-Insulated Volatility Detector
 
-#### How the Math Works:
-Engine B calculates the volatility of the metric using **Z-Score analysis** over the last 60 seconds:
-*   Equation: `Z-Score = (Current Value - Mean) / Standard Deviation`
-*   **Standard Deviation**: Measures how much the metric fluctuates during normal behavior.
-*   **Dynamic Noise Floors**: To prevent false alarms during idle periods when standard deviation drops near zero, the engine enforces baseline noise floors:
-    *   CPU: minimum standard deviation of 5 percent.
-    *   Network Bytes: minimum standard deviation of 100 KB/s.
-    *   Packet Drops: minimum standard deviation of 5 packets.
-*   If the calculated absolute Z-Score is greater than **3.0**, the metric is flagged as anomalous.
+Engine B monitors fluctuating wave metrics (`container.cpu.utilization`, network bytes/drops, block I/O) to detect anomalous spikes.
 
----
+### Step 1: Localized Time-of-Day Context Matrix
+Instead of using a short-term 60-second window that can adapt to a bad state, Engine B compares current metrics to long-term historical baselines.
+*   **Slotting**: Maps the current time into one of 48 half-hour slots per day (e.g. 14:00 to 14:30 is Slot 28).
+*   **Historical Query**: Queries the SQLite database for records of the same metric for the same container between **2 hours ago** and **60 seconds ago** (excluding the current minute to prevent alert self-poisoning).
+*   **Baseline Calculations**: Computes the historical mean (`mu_long`) and standard deviation (`sigma_long`) from those records. If there are fewer than 10 records, it defaults to safe baseline values (e.g., 20% CPU mean, 10% standard deviation).
 
-### 3. Engine C: Consecutive Validation Gate
-To prevent temporary spikes (false positives) from triggering alerts, Engine C acts as a time-based validation gate:
-*   **Tick 1**: First anomaly detected -> State set to `PENDING_ANOMALY`.
-*   **Tick 2**: Second anomaly detected -> State remains `PENDING_ANOMALY`.
-*   **Tick 3**: Third anomaly detected -> State elevated to `CRITICAL_ALERT`.
-*   If the anomaly resolves at any point before Tick 3, the counter resets back to `0` and status returns to `HEALTHY`.
+### Step 2: Standard Deviation Volatility Noise Floors
+To prevent false alarms during idle/low-traffic periods where standard deviation drops close to zero, the engine enforces minimum noise floors on `sigma_long`:
+*   `container.network.io.usage.rx_bytes` / `tx_bytes`: Capped at a minimum of **100,000 bytes/s (100 KB/s)**.
+*   `container.cpu.utilization`: Capped at a minimum of **5.0%**.
+*   Network dropped packets: Capped at a minimum of **5 packets**.
+
+### Step 3: Insulated Z-Score & Anomaly Criteria
+*   **Z-Score Formula**: `z_score_val = (current_value - mu_long) / (sigma_long + 0.0001)`
+*   **Absolute Saturation Floor**: If CPU utilization is 85% or higher, or network capacity utilization is 90% or higher, it is immediately flagged as anomalous regardless of Z-score.
+*   **Positive Surge Filter**: Since we only care about resource surges, a metric is flagged anomalous if:
+    `is_anomalous = (z_score_val > 3.0) or absolute_breached`
+    *(This prevents negative Z-scores, like a drop in traffic when a container goes idle, from triggering false alarms).*
 
 ---
 
-## SQLite Database Persistence Layer
+## 5. Engine C: Multi-Layered Governor Logic (Validation Gates)
 
-The database (`watcher_observability.db`) ensures the application doesn't lose history or start with "cold" caches when restarted.
+Engine C evaluates the anomaly flags from Engines A and B to manage alert promotions and prevent flickers.
 
-### 1. Optimization Settings
-To support high-frequency writes without blocking the dashboard:
-*   **Write-Ahead Logging (WAL) Mode**: Enables concurrent database reads and writes.
-*   **Synchronous Normal**: Writes are buffered in memory and flushed to disk in the background, keeping the Python app responsive.
+### Layer A: Proximity-Based Adaptive Debouncing
+Determines how many consecutive seconds (`required_ticks`) a metric must remain anomalous before an alert transitions from warning to critical state:
+*   **Memory**: If usage is 90% or higher of the limit, `required_ticks = 1` (instant critical alert). Otherwise, `required_ticks = 3`.
+*   **CPU**: If CPU utilization is 85% or higher, `required_ticks = 3` (quick critical escalation). Otherwise, `required_ticks = 10` (debounds slow creep).
+*   **Network Bytes**: If capacity utilization is 90% or higher, `required_ticks = 2`. Otherwise, `required_ticks = 3`.
 
-### 2. Table Schemas
-The database schema consists of the following two tables:
+### Layer B: Step-Plateau Suppressor (Gap 1 Loophole Resolution)
+When a container initializes a transaction cache or loads an in-memory database, memory usage jumps instantly and then levels off. Holt's linear trend overshoots, creating a steep slope projection that predicts an OOM crash in seconds, triggering false alerts.
+*   **The Guard**: If a memory metric is flagged as anomalous, the engine checks:
+    `if current_trend < previous_trend and smoothed_level < 90% limit`
+*   If this is true, the memory is decelerating and leveling off. The engine overrides the status to **`PENDING_DECAY`** and suspends the consecutive tick counter, trapping the false alarm in a safe, non-alerting hold state.
 
-#### Table A: `container_telemetry`
-Stores raw performance metric data streams used for rehydrating moving average/regression window deques:
-*   `id` (INTEGER, Primary Key, Auto-increment): Unique record ID.
-*   `timestamp` (REAL): Unix epoch timestamp of metrics arrival.
-*   `container` (TEXT): Name of the monitored container.
-*   `metric` (TEXT): Telemetry metric name.
-*   `value` (REAL): Recorded numeric value.
-*   **B-Tree Search Index**: Created on `(container, metric, timestamp)` to speed up history queries to less than 1 millisecond.
-*   **2-Day TTL**: A background query automatically deletes telemetry records older than 48 hours to cap disk space.
-
-#### Table B: `anomaly_alerts`
-A permanent audit log recording verified critical incidents and their subsequent recoveries:
-*   `id` (INTEGER, Primary Key, Auto-increment): Unique alert event ID.
-*   `timestamp` (REAL): Unix epoch timestamp when the state transition occurred.
-*   `container` (TEXT): Name of the affected container.
-*   `metric` (TEXT): The anomalous metric key.
-*   `status` (TEXT): Severity status (either `CRITICAL_ALERT` or `RECOVERED`).
-*   `z_score` (REAL, Nullable): Calculated volatility z-score (for CPU/Network).
-*   `time_to_failure` (REAL, Nullable): Estimated seconds until OOM crash (for Memory).
-*   `slope` (REAL, Nullable): Memory consumption growth speed (for Memory).
-*   `message` (TEXT): Natural language alert explanation text.
+### Layer C: State Promotion & Flicker Control
+Alert state transitions follow a strict ladder:
+*   `HEALTHY` -> `PENDING_ANOMALY` -> `CRITICAL_ALERT` (when anomalous ticks count >= required_ticks).
+*   If the anomaly condition fails for a single second, the consecutive counter resets to `0` and the status returns to `HEALTHY` immediately (no alert lag or screen flicker).
 
 ---
 
-### 3. Future Database Migration (PostgreSQL)
-To scale this observability agent for high-density production environments with hundreds of containers, we will migrate the persistence layer from a local SQLite file to **PostgreSQL** (specifically **TimescaleDB** extension for time-series optimization). 
+## 6. SQLite Persistence Layer
 
-This migration will provide:
-*   **Time-Series Hypertables**: Automatic partitioning of telemetry metrics by time for highly optimized disk writes.
-*   **Distributed Architecture**: Separation of the FastAPI receiver from the database server to prevent local I/O resource contention.
-*   **Enterprise Integration**: Out-of-the-box support for professional business intelligence tools (Grafana, Metabase) to query historical alerts directly.
+The local database `watcher_observability.db` provides recovery across agent restarts.
 
----
-
-### 4. Startup Cache Recovery (Rehydration)
-When the Watcher Agent starts up, it queries `container_telemetry` for any metrics recorded in the last 60 seconds. It pre-populates the memory buffers so the analytical engines can calculate slopes and Z-scores immediately upon boot.
-
----
-
-## Natural Language Alerts Layer
-Technical values are translated before they are shown in the UI alert log:
-*   *Memory Leak*: `Critical Alert: The service 'k6-runner' is leaking memory and projected to crash in 12 minutes and 42 seconds!`
-*   *CPU Surge*: `Critical Alert: The service 'postgres' is experiencing an extreme, sustained surge in its CPU workload.`
-*   *Incident End*: `Recovered: The service 'postgres' has returned to normal operations. The critical alert on its CPU workload has been cleared.`
+*   **Write-Ahead Logging (WAL) Mode**: Keeps database reads and writes concurrent.
+*   **PRAGMA synchronous=NORMAL**: Writes are buffered in memory and flushed to disk in the background, keeping FastAPI requests non-blocking.
+*   **Index Optimization**: A composite index is defined on `(container, metric, timestamp)` so database queries on startup return in less than 1 millisecond.
+*   **2-Day TTL (Time-To-Live)**: A background query automatically prunes raw telemetry points older than **48 hours (172,800 seconds)** to cap disk utilization.
+*   **Incident Logging**: The `anomaly_alerts` table only records two events to avoid log clutter:
+    1.  When a metric transitions to `CRITICAL_ALERT` (Incident started).
+    2.  When that metric returns to healthy, logged as `RECOVERED` (Incident resolved).
 
 ---
 
-## How to Run the Project
+## 7. Natural Language Alerts Layer
 
-1.  **Start the Watcher Agent**:
-    ```bash
-    python watcher_agent.py
-    ```
-2.  **Start the OpenTelemetry Collector**:
-    ```bash
-    docker compose up
-    ```
-3.  **Open the Dashboard**:
-    Navigate to `http://localhost:8000` in your web browser.
+Telemetry anomalies are translated into plain, human-readable sentences for the dashboard UI alert log:
+*   **OOM Alert**: `Critical Alert: The service "k6-runner" is leaking memory and projected to crash in 12 minutes and 42 seconds!`
+*   **CPU Surge**: `Critical Alert: The service "postgres" is experiencing an extreme, sustained surge in its CPU workload.`
+*   **Incident Recovery**: `Recovered: The service "postgres" has returned to normal operations. The critical alert on its CPU workload has been cleared.`
