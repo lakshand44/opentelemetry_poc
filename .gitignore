@@ -5,3 +5,8 @@ __pycache__/
 *.pyd
 .env
 .DS_Store
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+sample.yml
