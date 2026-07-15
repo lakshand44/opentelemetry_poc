@@ -1062,28 +1062,19 @@ async def receive_metrics(request: Request):
 
             # Pathway 2: Volatile Metrics (Engine B)
             elif metric in ENGINE_B_METRICS:
-                points = list(metrics_history[history_key])
-                n = len(points)
-                if n >= 2:
-                    y_values = [p[1] for p in points]
-                    mean_val = sum(y_values) / n
-                    variance = sum((y - mean_val) ** 2 for y in y_values) / n
-                    std_dev = math.sqrt(variance)
-                    
-                    # Dynamic Noise Floor Rule: prevents alert hypersensitivity on low-traffic/idle states
-                    if "bytes" in metric and std_dev < 100000.0:  # 100 KB/s floor for bytes
-                        std_dev = 100000.0
-                    elif "utilization" in metric and std_dev < 5.0:  # 5% CPU floor
-                        std_dev = 5.0
-                    elif "dropped" in metric and std_dev < 5.0:  # 5 dropped packets floor
-                        std_dev = 5.0
-                    
-                    # Insulated Z-Score with division epsilon floor safety
-                    z_score_val = (value - mean_val) / (std_dev + 0.0001)
-                    z_scores_tracker[history_key] = z_score_val
-                else:
-                    z_score_val = 0.0
-                    z_scores_tracker[history_key] = 0.0
+                mu_long, sigma_long = get_time_of_day_context(container, metric, now_ts)
+                
+                # Dynamic Noise Floor Rule: prevents alert hypersensitivity on low-traffic/idle states
+                if "bytes" in metric and sigma_long < 100000.0:  # 100 KB/s floor for bytes
+                    sigma_long = 100000.0
+                elif "utilization" in metric and sigma_long < 5.0:  # 5% CPU floor
+                    sigma_long = 5.0
+                elif "dropped" in metric and sigma_long < 5.0:  # 5 dropped packets floor
+                    sigma_long = 5.0
+                
+                # Insulated Z-Score with division epsilon floor safety
+                z_score_val = (value - mu_long) / (sigma_long + 0.0001)
+                z_scores_tracker[history_key] = z_score_val
                 
                 # Dual-Signal Saturation Engine
                 if metric == "container.cpu.utilization":
@@ -1105,8 +1096,8 @@ async def receive_metrics(request: Request):
                     if capacity_util >= 0.90:
                         absolute_breached = True
                 
-                # Layer B Volatile Condition: (Absolute Z-score > 3.0) OR (Absolute Saturation Floor Breached)
-                is_anomalous = (abs(z_score_val) > 3.0) or absolute_breached
+                # Layer B Volatile Condition: Only flag positive surges (Z-score > 3.0) or Absolute limit breach
+                is_anomalous = (z_score_val > 3.0) or absolute_breached
 
             # Engine C Governor Logic
             # Layer A: Proximity-Based Adaptive Debouncing (Determine Required Ticks)
