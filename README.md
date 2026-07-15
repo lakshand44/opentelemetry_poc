@@ -51,9 +51,9 @@ The pipeline consists of the following components:
 │ 1. Double Holt's Smoothing    │   │ 1. Query Time-of-Day Context   │
 │ 2. Monotonicity Trend Clamp   │   │    from SQLite (last 2 hours)  │
 │    (T-4 raw check)            │   │ 2. Apply Volatility Noise Floor│
-│ 3. Least-Squares Regression   │   │    (100KB/s net, 5% CPU floor) │
-│    slope (m) & intercept (b)  │   │ 3. Compute Insulated Z-Score   │
-│ 4. Compute Time-to-Failure    │   │    (Positive surges only)      │
+│ 3. Compute Time-to-Failure    │   │    (100KB/s net, 5% CPU floor) │
+│    using level & trend speed  │   │ 3. Compute Insulated Z-Score   │
+│ 4. Evaluate Threshold Gates   │   │    (Positive surges only)      │
 └────────────┬──────────────────┘   └───────────────┬────────────────┘
              │                                      │
              └───────────────────┬──────────────────┘
@@ -110,15 +110,12 @@ If a memory leak decelerates slightly, Holt's math can overshoot and calculate a
 *   **The Guard**: The code checks the current memory value against the value from 4 seconds ago in history (`raw_t_minus_4`). 
 *   If `current_value >= raw_t_minus_4` (usage is non-decreasing) but the calculated trend speed is negative, the engine overrides the trend and clamps it to a minimum growth speed of **`0.01 bytes/sec`**. This prevents false negatives and keeps the OOM countdown timer alive.
 
-### Step 3: Least-Squares Slope Estimation
-To compute the Time-to-Failure (TTF), the engine runs a **Linear Least-Squares Regression** over the 60-second queue relative to the latest timestamp (Latest Time = 0):
-*   Equation: `y = m * x + b`
-*   **Slope (m)**: Represents the growth rate of memory usage (bytes per second).
-*   **Intercept (b)**: Represents the smoothed current memory usage.
+### Step 3: Time-to-Failure (TTF) Projection
+To predict how soon the container will crash due to an OOM event, the engine projects the smoothed level (`L_t`) and smoothed trend growth rate (`T_t`) to estimate when it will breach the memory ceiling limit:
 *   **Time-to-Failure Calculation**:
-    `Seconds to Crash (ttf) = (Memory Limit - Intercept) / Slope`
-*   If `Slope <= 0`, `ttf` is set to Infinity (no threat).
-*   If `ttf <= 900 seconds (15 minutes)`, the metric is flagged as anomalous.
+    `Seconds to Crash (ttf) = (Memory Limit - L_t) / T_t`
+*   If the growth trend speed `T_t <= 0`, the memory usage is stable or shrinking, so the `ttf` is set to Infinity (no threat).
+*   If `ttf <= 900 seconds (15 minutes)`, it indicates that the container is projected to run out of memory within 15 minutes, and the metric is immediately flagged as anomalous.
 
 ---
 
