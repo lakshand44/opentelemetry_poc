@@ -1,5 +1,6 @@
 import uvicorn
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+import datetime
 from fastapi.responses import HTMLResponse
 import gzip
 import json
@@ -54,6 +55,8 @@ memory_limits: Dict[str, float] = {}
 # Consecutive warning alerts state trackers (Engine C)
 # Key: (container_name, metric_name) -> consecutive warning count
 alert_counters: Dict[Tuple[str, str], int] = {}
+pending_decay_counters: Dict[Tuple[str, str], int] = {}
+extreme_ticks_counters: Dict[Tuple[str, str], int] = {}
 
 # Active alert status states
 # Key: (container_name, metric_name) -> "HEALTHY" / "PENDING_ANOMALY" / "PENDING_DECAY" / "CRITICAL_ALERT"
@@ -83,33 +86,47 @@ network_history: Dict[Tuple[str, str], Tuple[float, float]] = {}
 # Key: (container_name, metric_name, slot_index) -> (mu_long, sigma_long)
 TOD_CONTEXT_MATRIX: Dict[Tuple[str, str, int], Tuple[float, float]] = {}
 
-def get_time_of_day_context(container: str, metric: str, current_time: float) -> Tuple[float, float]:
-    # Calculate 30-minute localized historical time-of-day slot (0-47)
-    time_struct = time.localtime(current_time)
-    slot = (time_struct.tm_hour * 60 + time_struct.tm_min) // 30
+def get_time_of_day_context(container: str, metric: str, current_time: float, run_id: str) -> Tuple[float, float]:
+    # Calculate 30-minute localized historical time-of-day slot (0-47) in UTC timezone
+    now_dt = datetime.datetime.fromtimestamp(current_time, datetime.timezone.utc)
+    slot = (now_dt.hour * 60 + now_dt.minute) // 30
     
     matrix_key = (container, metric, slot)
     if matrix_key in TOD_CONTEXT_MATRIX:
         return TOD_CONTEXT_MATRIX[matrix_key]
         
-    # Fallback block: query database for history excluding the last 60 seconds of spikes
-    cutoff_recent = current_time - 60.0
-    cutoff_old = current_time - 7200.0 # 2-hour window
+    # Query matching slots from the previous 7 days in UTC
+    today_midnight_ts = datetime.datetime(now_dt.year, now_dt.month, now_dt.day, tzinfo=datetime.timezone.utc).timestamp()
+    slot_start = today_midnight_ts + slot * 1800
+    slot_end = slot_start + 1800
+    
+    N_DAYS = 7
+    one_day = 24 * 60 * 60
+    range_queries = []
+    params = [container, metric, run_id]
+    
+    for d in range(1, N_DAYS + 1):
+        start_d = slot_start - d * one_day
+        end_d = slot_end - d * one_day
+        range_queries.append("(timestamp >= ? AND timestamp < ?)")
+        params.extend([start_d, end_d])
+        
+    where_clause = " OR ".join(range_queries)
     
     try:
         conn = sqlite3.connect(DB_FILE)
         cursor = conn.cursor()
-        cursor.execute("""
+        cursor.execute(f"""
             SELECT value FROM container_telemetry
-            WHERE container = ? AND metric = ? AND timestamp >= ? AND timestamp < ?
-        """, (container, metric, cutoff_old, cutoff_recent))
+            WHERE container = ? AND metric = ? AND run_id = ? AND is_anomalous = 0 AND ({where_clause})
+        """, params)
         rows = cursor.fetchall()
         conn.close()
     except Exception as e:
         print(f"Error querying telemetry baseline from DB: {str(e)}", flush=True)
         rows = []
         
-    if len(rows) >= 10:
+    if len(rows) >= MIN_TOD_SAMPLES:
         values = [r[0] for r in rows]
         n = len(values)
         mu = sum(values) / n
@@ -117,7 +134,7 @@ def get_time_of_day_context(container: str, metric: str, current_time: float) ->
         sigma = math.sqrt(variance)
         return mu, sigma
     else:
-        # Defaults if insufficient history
+        # Defaults if insufficient history (unvalidated placeholders, pending tuning)
         if "cpu.utilization" in metric:
             return 20.0, 10.0
         elif "dropped" in metric:
@@ -127,30 +144,91 @@ def get_time_of_day_context(container: str, metric: str, current_time: float) ->
         else:
             return 0.0, 1.0
 
-def update_holt_trend(container: str, metric: str, value: float, timestamp: float) -> Tuple[float, float]:
+# Engine A configuration tunables
+HOLT_ALPHA = 0.5
+HOLT_BETA = 0.5
+MONOTONICITY_WINDOW_SIZE = 3      # N samples for rolling average
+MONOTONICITY_LOOKBACK_OFFSET = 4  # Lookback offset (seconds/samples)
+MONOTONICITY_CLAMP_FRACTION = 1e-6
+SHARP_DROP_THRESHOLD_FRACTION = 0.05
+
+# Engine C Tunable Plateau Suppressor Constants
+# NOTE: These are unvalidated placeholders. Tuning should be adjusted
+# based on production incident telemetry.
+PLATEAU_NOISE_THRESHOLD_FRACTION = 0.001  # Max allowed range for flatness as fraction of Limit
+PENDING_DECAY_TIMEOUT_TICKS = 15          # Max consecutive ticks allowed in PENDING_DECAY
+PLATEAU_SUPPRESSION_MAX_LEVEL = 0.90      # Max Level fraction above which suppression is disabled
+
+# Engine B Tunable Context Matrix Constants
+# NOTE: These are unvalidated placeholders. Tuning should be adjusted
+# based on production incident telemetry.
+MIN_TOD_SAMPLES = 100                 # Min historical samples required for baseline
+Z_SCORE_EXTREME_THRESHOLD = 5.0       # Z-score limit above which CPU debouncing scales to 3 ticks
+
+def update_holt_trend(container: str, metric: str, value: float, timestamp: float, limit: float) -> Tuple[float, float]:
     key = (container, metric)
-    if key not in holt_states:
+    
+    is_sharp_drop = False
+    if key in metrics_history and len(metrics_history[key]) >= 3:
+        curr_val = metrics_history[key][0][1]
+        prev_val = metrics_history[key][1][1]
+        prev2_val = metrics_history[key][2][1]
+        if prev2_val - prev_val >= SHARP_DROP_THRESHOLD_FRACTION * limit and prev2_val - curr_val >= SHARP_DROP_THRESHOLD_FRACTION * limit:
+            is_sharp_drop = True
+            
+    if key not in holt_states or is_sharp_drop:
         holt_states[key] = {
             "level": value,
-            "trend": 0.0,
-            "last_trend": 0.0
+            "trend": MONOTONICITY_CLAMP_FRACTION * limit if is_sharp_drop else 0.0,
+            "last_trend": 0.0,
+            "ticks_since_drop": 0 if is_sharp_drop else 99,
+            "reset_anchor_val": value if is_sharp_drop else None
         }
-        return value, 0.0
+        return value, MONOTONICITY_CLAMP_FRACTION * limit if is_sharp_drop else 0.0
     
     state = holt_states[key]
     L_prev = state["level"]
     T_prev = state["trend"]
+    ticks_since_drop = state.get("ticks_since_drop", 99)
+    reset_anchor_val = state.get("reset_anchor_val")
+    if reset_anchor_val is None:
+        reset_anchor_val = value
     
-    alpha = 0.5
-    beta = 0.5
+    alpha = HOLT_ALPHA
+    beta = HOLT_BETA
     L_t = alpha * value + (1.0 - alpha) * (L_prev + T_prev)
     T_t = beta * (L_t - L_prev) + (1.0 - beta) * T_prev
     
-    # Monotonicity & Trend Sanity Filtering using sliding history
-    if len(metrics_history[key]) >= 5:
-        raw_t_minus_4 = metrics_history[key][4][1]
-        if value >= raw_t_minus_4 and T_t < 0.0:
-            T_t = 0.01
+    # Monotonicity & Trend Sanity Filtering using windowed rolling averages
+    N = MONOTONICITY_WINDOW_SIZE
+    offset = MONOTONICITY_LOOKBACK_OFFSET
+    
+    # Ensure they do not overlap in time
+    assert offset >= N, f"MONOTONICITY_LOOKBACK_OFFSET ({offset}) must be >= MONOTONICITY_WINDOW_SIZE ({N}) to prevent overlapping windows."
+    
+    # Seeding gate: replace pre-drop historical samples with the post-drop reset value
+    if len(metrics_history[key]) >= offset + N:
+        now_samples = []
+        for i in range(N):
+            if i >= ticks_since_drop:
+                now_samples.append(reset_anchor_val)
+            else:
+                now_samples.append(metrics_history[key][i][1])
+        avg_now = sum(now_samples) / N
+        
+        prev_samples = []
+        for i in range(N):
+            if (offset + i) >= ticks_since_drop:
+                prev_samples.append(reset_anchor_val)
+            else:
+                prev_samples.append(metrics_history[key][offset + i][1])
+        avg_prev = sum(prev_samples) / N
+        
+        if avg_now >= avg_prev and T_t < 0.0:
+            T_t = MONOTONICITY_CLAMP_FRACTION * limit
+            
+    if ticks_since_drop < 7:
+        state["ticks_since_drop"] = ticks_since_drop + 1
             
     state["level"] = L_t
     state["last_trend"] = T_prev
@@ -169,9 +247,20 @@ def init_db():
             timestamp REAL,
             container TEXT,
             metric TEXT,
-            value REAL
+            value REAL,
+            is_anomalous INTEGER DEFAULT 0,
+            run_id TEXT
         );
     """)
+    try:
+        conn.execute("ALTER TABLE container_telemetry ADD COLUMN is_anomalous INTEGER DEFAULT 0;")
+    except sqlite3.OperationalError:
+        pass
+    try:
+        conn.execute("ALTER TABLE container_telemetry ADD COLUMN run_id TEXT;")
+    except sqlite3.OperationalError:
+        pass
+
     conn.execute("""
         CREATE TABLE IF NOT EXISTS anomaly_alerts (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -185,9 +274,18 @@ def init_db():
             message TEXT
         );
     """)
+    conn.execute("DROP INDEX IF EXISTS idx_telemetry_search;")
     conn.execute("""
         CREATE INDEX IF NOT EXISTS idx_telemetry_search 
-        ON container_telemetry (container, metric, timestamp);
+        ON container_telemetry (container, metric, run_id, is_anomalous, timestamp);
+    """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_telemetry_run 
+        ON container_telemetry (container, metric, run_id);
+    """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_telemetry_anom 
+        ON container_telemetry (container, metric, is_anomalous);
     """)
     conn.commit()
     conn.close()
@@ -220,12 +318,12 @@ def restore_telemetry_cache():
         status = "HEALTHY"
         
         if metric in ENGINE_A_METRICS:
-            L_t, T_t = update_holt_trend(container, metric, val, ts)
-            slope_val = T_t
             if metric == "container.memory.percent":
                 limit = 100.0
             else:
                 limit = memory_limits.get(container, 8.0 * 1024 * 1024 * 1024)
+            L_t, T_t = update_holt_trend(container, metric, val, ts, limit)
+            slope_val = T_t
             if T_t > 0.0:
                 ttf_val = (limit - L_t) / T_t
                 ttf_val = max(0.0, ttf_val)
@@ -243,9 +341,6 @@ def restore_telemetry_cache():
                 var = sum((x - mu) ** 2 for x in y_vals) / n
                 sigma = math.sqrt(var)
                 z_val = (val - mu) / (sigma + 0.0001)
-                
-            if metric in ("container.network.io.usage.rx_bytes", "container.network.io.usage.tx_bytes"):
-                network_history[key] = (val, ts)
         
         if container not in metrics_cache:
             metrics_cache[container] = {}
@@ -916,6 +1011,7 @@ async def receive_metrics(request: Request):
         return {"status": "error", "message": f"Invalid body: {str(e)}"}
 
     # Temporary dictionaries to hold current metrics from this JSON frame
+    now_ts = time.time()
     current_cpu_totals = {}
     current_system_totals = {}
     
@@ -987,7 +1083,19 @@ async def receive_metrics(request: Request):
                             
                             # Process and map other metrics (e.g. memory, network, etc.)
                             if metric_name not in ("container.cpu.usage.total", "container.cpu.usage.system", "system.cpu.usage"):
-                                processed_inputs.append((name_to_use, metric_name, float(val)))
+                                if metric_name in ("container.network.io.usage.rx_bytes", "container.network.io.usage.tx_bytes"):
+                                    history_key = (name_to_use, metric_name)
+                                    rate = 0.0
+                                    if history_key in network_history:
+                                        prev_val, prev_ts = network_history[history_key]
+                                        delta_val = float(val) - prev_val
+                                        delta_t = now_ts - prev_ts
+                                        if delta_t > 0.0:
+                                            rate = max(0.0, delta_val / delta_t)
+                                    network_history[history_key] = (float(val), now_ts)
+                                    processed_inputs.append((name_to_use, metric_name, rate, cid))
+                                else:
+                                    processed_inputs.append((name_to_use, metric_name, float(val), cid))
                         except (ValueError, TypeError):
                             # Ignore and skip parsing errors gracefully
                             continue
@@ -1017,12 +1125,13 @@ async def receive_metrics(request: Request):
                 name_to_use = container_names.get(cid, cid)
                 
                 # Append computed CPU utilization value to processed inputs list
-                processed_inputs.append((name_to_use, "container.cpu.utilization", realtime_cpu_percentage))
+                processed_inputs.append((name_to_use, "container.cpu.utilization", realtime_cpu_percentage, cid))
             container_history[cid] = (curr_cpu, curr_sys)
 
     # Process sliding windows and execute analytical engines
     now_ts = time.time()
-    for container, metric, value in processed_inputs:
+    evaluated_anomalies = {}
+    for container, metric, value, cid in processed_inputs:
         history_key = (container, metric)
         if history_key not in metrics_history:
             metrics_history[history_key] = deque(maxlen=60)
@@ -1039,14 +1148,14 @@ async def receive_metrics(request: Request):
         try:
             # Pathway 1: Memory Metrics (Engine A)
             if metric in ENGINE_A_METRICS:
-                L_t, T_t = update_holt_trend(container, metric, value, now_ts)
-                slope_val = T_t
-                memory_slopes_tracker[history_key] = T_t
-                
                 if metric == "container.memory.percent":
                     limit = 100.0
                 else:
                     limit = memory_limits.get(container, 8.0 * 1024 * 1024 * 1024)
+                
+                L_t, T_t = update_holt_trend(container, metric, value, now_ts, limit)
+                slope_val = T_t
+                memory_slopes_tracker[history_key] = T_t
                 
                 # TTF Calculation
                 if T_t > 0.0:
@@ -1062,7 +1171,7 @@ async def receive_metrics(request: Request):
 
             # Pathway 2: Volatile Metrics (Engine B)
             elif metric in ENGINE_B_METRICS:
-                mu_long, sigma_long = get_time_of_day_context(container, metric, now_ts)
+                mu_long, sigma_long = get_time_of_day_context(container, metric, now_ts, cid)
                 
                 # Dynamic Noise Floor Rule: prevents alert hypersensitivity on low-traffic/idle states
                 if "bytes" in metric and sigma_long < 100000.0:  # 100 KB/s floor for bytes
@@ -1081,15 +1190,7 @@ async def receive_metrics(request: Request):
                     if value >= 85.0:
                         absolute_breached = True
                 elif metric in ("container.network.io.usage.rx_bytes", "container.network.io.usage.tx_bytes"):
-                    rate = 0.0
-                    if history_key in network_history:
-                        prev_val, prev_ts = network_history[history_key]
-                        delta_val = value - prev_val
-                        delta_t = now_ts - prev_ts
-                        if delta_t > 0.0:
-                            rate = max(0.0, delta_val / delta_t)
-                    network_history[history_key] = (value, now_ts)
-                    
+                    rate = value
                     # Compute network capacity utilization against default 100 MB/s limit
                     network_capacity_limit = 100.0 * 1024.0 * 1024.0
                     capacity_util = rate / network_capacity_limit
@@ -1114,18 +1215,18 @@ async def receive_metrics(request: Request):
                 else:
                     required_ticks = 3
             elif metric == "container.cpu.utilization":
-                if value >= 85.0:
+                is_extreme = z_score_val is not None and abs(z_score_val) > Z_SCORE_EXTREME_THRESHOLD
+                if is_extreme:
+                    extreme_ticks_counters[history_key] = extreme_ticks_counters.get(history_key, 0) + 1
+                else:
+                    extreme_ticks_counters[history_key] = 0
+                has_sustained_extreme = extreme_ticks_counters.get(history_key, 0) >= 2
+                if value >= 85.0 or has_sustained_extreme:
                     required_ticks = 3
                 else:
                     required_ticks = 10
             elif metric in ("container.network.io.usage.rx_bytes", "container.network.io.usage.tx_bytes"):
-                rate = 0.0
-                if history_key in network_history:
-                    prev_val, prev_ts = network_history[history_key]
-                    delta_val = value - prev_val
-                    delta_t = now_ts - prev_ts
-                    if delta_t > 0.0:
-                        rate = max(0.0, delta_val / delta_t)
+                rate = value
                 network_capacity_limit = 100.0 * 1024.0 * 1024.0
                 capacity_util = rate / network_capacity_limit
                 if capacity_util >= 0.90:
@@ -1141,14 +1242,27 @@ async def receive_metrics(request: Request):
 
             status = "HEALTHY"
             if is_anomalous:
-                if metric in ENGINE_A_METRICS:
+                if previous_status == "CRITICAL_ALERT":
+                    status = "CRITICAL_ALERT"
+                elif metric in ENGINE_A_METRICS:
                     state = holt_states.get(history_key)
                     T_t = state["trend"] if state else 0.0
                     T_prev = state["last_trend"] if state else 0.0
                     
-                    if T_t < T_prev and L_t < 0.90 * limit:
+                    # Local Window Range Gate for Noise-Insulated Flatness Check
+                    is_flat = False
+                    if len(metrics_history[history_key]) >= 3:
+                        window_vals = [metrics_history[history_key][i][1] for i in range(3)]
+                        is_flat = (max(window_vals) - min(window_vals)) <= PLATEAU_NOISE_THRESHOLD_FRACTION * limit
+                    
+                    decay_count = pending_decay_counters.get(history_key, 0)
+                    
+                    # Step-Plateau Suppressor with 90% ceiling limit and timeout
+                    if T_t < T_prev and is_flat and L_t < PLATEAU_SUPPRESSION_MAX_LEVEL * limit and decay_count < PENDING_DECAY_TIMEOUT_TICKS:
                         status = "PENDING_DECAY"
+                        pending_decay_counters[history_key] = decay_count + 1
                     else:
+                        pending_decay_counters[history_key] = 0
                         alert_counters[history_key] = alert_counters.get(history_key, 0) + 1
                         if alert_counters[history_key] >= required_ticks:
                             status = "CRITICAL_ALERT"
@@ -1162,10 +1276,13 @@ async def receive_metrics(request: Request):
                         status = "PENDING_ANOMALY"
             else:
                 alert_counters[history_key] = 0
+                pending_decay_counters[history_key] = 0
+                extreme_ticks_counters[history_key] = 0
                 status = "HEALTHY"
                 oom_predictions.pop(history_key, None)
 
             alert_states[history_key] = status
+            evaluated_anomalies[history_key] = 1 if is_anomalous else 0
             
             # Save to Cache with metadata parameters (cleanly clamp time_to_failure and avoid Infinity in JSON)
             z_val = z_score_val if metric in ENGINE_B_METRICS else None
@@ -1272,10 +1389,13 @@ async def receive_metrics(request: Request):
             cursor = conn.cursor()
             
             # Insert telemetry points
-            insert_data = [(now_ts, c, m, v) for c, m, v in processed_inputs]
+            insert_data = [
+                (now_ts, c, m, v, evaluated_anomalies.get((c, m), 0), run_id)
+                for c, m, v, run_id in processed_inputs
+            ]
             cursor.executemany("""
-                INSERT INTO container_telemetry (timestamp, container, metric, value) 
-                VALUES (?, ?, ?, ?);
+                INSERT INTO container_telemetry (timestamp, container, metric, value, is_anomalous, run_id) 
+                VALUES (?, ?, ?, ?, ?, ?);
             """, insert_data)
             
             # Prune metrics older than 2 days (172,800 seconds)
