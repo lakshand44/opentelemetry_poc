@@ -1404,8 +1404,8 @@ async def receive_metrics(request: Request):
                 VALUES (?, ?, ?, ?, ?, ?);
             """, insert_data)
             
-            # Prune metrics older than 2 days (172,800 seconds)
-            retention_cutoff = now_ts - 172800
+            # Prune metrics older than 8 days (691,200 seconds)
+            retention_cutoff = now_ts - 691200
             cursor.execute("DELETE FROM container_telemetry WHERE timestamp < ?;", (retention_cutoff,))
             
             conn.commit()

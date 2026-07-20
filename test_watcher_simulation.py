@@ -1,5 +1,6 @@
 import time
 import math
+import datetime
 from collections import deque
 from typing import List, Dict, Tuple
 
@@ -653,12 +654,16 @@ def test_scenario_6():
     # 1. Seed historical ToD slot data (100 samples) under run_old (old baseline = 20%)
     now_ts = time.time()
     one_day = 24 * 60 * 60
-    # Match the ToD slot yesterday
-    yesterday_ts = now_ts - one_day
+    
+    # Align to slot start yesterday to prevent boundary leakage
+    now_dt = datetime.datetime.fromtimestamp(now_ts, datetime.timezone.utc)
+    slot = (now_dt.hour * 60 + now_dt.minute) // 30
+    today_midnight_ts = datetime.datetime(now_dt.year, now_dt.month, now_dt.day, tzinfo=datetime.timezone.utc).timestamp()
+    slot_start_yesterday = today_midnight_ts + slot * 1800 - one_day
     
     for i in range(105):
         # We append directly to mock_database simulating past runs
-        mock_database.append((yesterday_ts + i * 2, container, metric, 20.0, 0, "run_old"))
+        mock_database.append((slot_start_yesterday + 10 + i, container, metric, 20.0, 0, "run_old"))
         
     # 2. Run new ticks under run_new (redeploy) with value = 40% CPU
     # It should fall back to cold-start defaults (mu=20%, sigma=10%) and evaluate to HEALTHY
@@ -681,14 +686,19 @@ def test_scenario_7():
     metric = "container.cpu.utilization"
     now_ts = time.time()
     one_day = 24 * 60 * 60
+    now_dt = datetime.datetime.fromtimestamp(now_ts, datetime.timezone.utc)
+    slot = (now_dt.hour * 60 + now_dt.minute) // 30
+    today_midnight_ts = datetime.datetime(now_dt.year, now_dt.month, now_dt.day, tzinfo=datetime.timezone.utc).timestamp()
+    slot_start_yesterday = today_midnight_ts + slot * 1800 - one_day
+    slot_start_two_days_ago = today_midnight_ts + slot * 1800 - 2 * one_day
     
     # Seed 100 healthy baseline samples at 10% CPU from 2 days ago
     for i in range(105):
-        mock_database.append((now_ts - 2 * one_day + i * 2, container, metric, 10.0, 0, "run_default"))
+        mock_database.append((slot_start_two_days_ago + 10 + i, container, metric, 10.0, 0, "run_default"))
         
     # Seed 100 anomalous samples at 60% CPU from yesterday (tagged as anomalous)
     for i in range(105):
-        mock_database.append((now_ts - one_day + i * 2, container, metric, 60.0, 1, "run_default"))
+        mock_database.append((slot_start_yesterday + 10 + i, container, metric, 60.0, 1, "run_default"))
         
     # Run tick on Day 3 at 60% CPU. Since anomalous rows from yesterday are excluded,
     # the baseline stays at mu=10%, sigma=5% (floored). The current value remains anomalous.
