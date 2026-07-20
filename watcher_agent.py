@@ -1083,7 +1083,13 @@ async def receive_metrics(request: Request):
                             
                             # Process and map other metrics (e.g. memory, network, etc.)
                             if metric_name not in ("container.cpu.usage.total", "container.cpu.usage.system", "system.cpu.usage"):
-                                if metric_name in ("container.network.io.usage.rx_bytes", "container.network.io.usage.tx_bytes"):
+                                if metric_name in (
+                                    "container.network.io.usage.rx_bytes",
+                                    "container.network.io.usage.tx_bytes",
+                                    "container.network.io.usage.rx_dropped",
+                                    "container.network.io.usage.tx_dropped",
+                                    "container.blockio.io_service_bytes_recursive"
+                                ):
                                     history_key = (name_to_use, metric_name)
                                     rate = 0.0
                                     if history_key in network_history:
