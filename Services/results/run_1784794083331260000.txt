@@ -1,0 +1,45 @@
+[run_1784794083331260000] [stdout] [STDOUT]
+[run_1784794083331260000] [stdout] [STDOUT]          /\      Grafana   /‾‾/
+[run_1784794083331260000] [stdout] [STDOUT]     /\  /  \     |\  __   /  /
+[run_1784794083331260000] [stdout] [STDOUT]    /  \/    \    | |/ /  /   ‾‾\
+[run_1784794083331260000] [stdout] [STDOUT]   /          \   |   (  |  (‾)  |
+[run_1784794083331260000] [stdout] [STDOUT]  / __________ \  |_|\_\  \_____/
+[run_1784794083331260000] [stdout] [STDOUT]
+[run_1784794083331260000] [stdout] [STDOUT]
+[run_1784794083331260000] [stdout] [STDOUT]      execution: local
+[run_1784794083331260000] [stdout] [STDOUT]         script: -
+[run_1784794083331260000] [stdout] [STDOUT]         output: Prometheus remote write (http://prometheus:9090/api/v1/write)
+[run_1784794083331260000] [stdout] [STDOUT]
+[run_1784794083331260000] [stdout] [STDOUT]      scenarios: (100.00%) 1 scenario, 8999 max VUs, 1m0s max duration (incl. graceful stop):
+[run_1784794083331260000] [stdout] [STDOUT]               * default: 8999 looping VUs for 30s (gracefulStop: 30s)
+[run_1784794083331260000] [stdout] [STDOUT]
+[run_1784794083331260000] [stdout] [STDOUT]
+[run_1784794083331260000] [stdout] [STDOUT] running (0m00.7s), 8999/8999 VUs, 0 complete and 0 interrupted iterations
+[run_1784794083331260000] [stdout] [STDOUT] default   [   2% ] 8999 VUs  00.7s/30s
+[run_1784794083331260000] [stdout] [STDOUT]
+[run_1784794083331260000] [stdout] [STDOUT] running (0m01.7s), 8999/8999 VUs, 0 complete and 0 interrupted iterations
+[run_1784794083331260000] [stdout] [STDOUT] default   [   6% ] 8999 VUs  01.7s/30s
+[run_1784794083331260000] [stdout] [STDOUT]
+[run_1784794083331260000] [stdout] [STDOUT] running (0m02.7s), 8999/8999 VUs, 0 complete and 0 interrupted iterations
+[run_1784794083331260000] [stdout] [STDOUT] default   [   9% ] 8999 VUs  02.7s/30s
+[run_1784794083331260000] [stdout] [STDOUT]
+[run_1784794083331260000] [stdout] [STDOUT] running (0m03.7s), 8999/8999 VUs, 0 complete and 0 interrupted iterations
+[run_1784794083331260000] [stdout] [STDOUT] default   [  12% ] 8999 VUs  03.7s/30s
+[run_1784794083331260000] [stdout] [STDOUT]
+[run_1784794083331260000] [stdout] [STDOUT] running (0m04.7s), 8999/8999 VUs, 0 complete and 0 interrupted iterations
+[run_1784794083331260000] [stdout] [STDOUT] default   [  16% ] 8999 VUs  04.7s/30s
+[run_1784794083331260000] [stdout] [STDOUT]
+[run_1784794083331260000] [stdout] [STDOUT] running (0m05.7s), 8999/8999 VUs, 0 complete and 0 interrupted iterations
+[run_1784794083331260000] [stdout] [STDOUT] default   [  19% ] 8999 VUs  05.7s/30s
+[run_1784794083331260000] [stdout] [STDOUT]
+[run_1784794083331260000] [stdout] [STDOUT] running (0m06.7s), 8999/8999 VUs, 0 complete and 0 interrupted iterations
+[run_1784794083331260000] [stdout] [STDOUT] default   [  22% ] 8999 VUs  06.7s/30s
+[run_1784794083331260000] [stdout] [STDOUT]
+[run_1784794083331260000] [stdout] [STDOUT] running (0m07.7s), 8999/8999 VUs, 0 complete and 0 interrupted iterations
+[run_1784794083331260000] [stdout] [STDOUT] default   [  26% ] 8999 VUs  07.7s/30s
+[run_1784794083331260000] [stdout] [STDOUT]
+[run_1784794083331260000] [stdout] [STDOUT] running (0m08.7s), 8999/8999 VUs, 0 complete and 0 interrupted iterations
+[run_1784794083331260000] [stdout] [STDOUT] default   [  29% ] 8999 VUs  08.7s/30s
+[run_1784794083331260000] [stdout] [STDOUT]
+[run_1784794083331260000] [stdout] [STDOUT] running (0m09.7s), 8999/8999 VUs, 0 complete and 0 interrupted iterations
+[run_1784794083331260000] [stdout] [STDOUT] default   [  32% ] 8999 VUs  09.7s/30s

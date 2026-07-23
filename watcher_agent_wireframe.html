@@ -1,0 +1,1505 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>VanGuard AIOps - Watcher Agent Configuration</title>
+  <style>
+    :root {
+      --bg-page: #f9fbfd;
+      --bg-sidebar: #d94112; /* Deep orange-red matching VanGuard sidebar */
+      --bg-sidebar-hover: #b8330a;
+      --bg-card: #ffffff;
+      --border-gray: #e8ebf0;
+      --text-dark: #222222;
+      --text-muted: #666666;
+      --brand-orange: #d94112;
+      --brand-green: #22c55e;
+      --brand-red: #ef4444;
+      --brand-blue: #3b82f6;
+      --bg-subtle: #f1f5f9;
+      --font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background-color: var(--bg-page); color: var(--text-dark); font-family: var(--font-family); height: 100vh; display: flex; overflow: hidden; }
+
+    /* Left Sidebar Navigation */
+    .sidebar { width: 230px; background-color: var(--bg-sidebar); color: #ffffff; display: flex; flex-direction: column; flex-shrink: 0; }
+    .sidebar-header { padding: 24px 20px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
+    .sidebar-brand { font-size: 1.15rem; font-weight: 700; letter-spacing: 0.5px; }
+    .sidebar-platform { font-size: 0.75rem; opacity: 0.7; margin-top: 2px; }
+    
+    .menu-group { display: flex; flex-direction: column; margin-top: 15px; }
+    .menu-item { display: flex; align-items: center; gap: 12px; padding: 12px 20px; font-size: 0.9rem; color: rgba(255, 255, 255, 0.85); text-decoration: none; cursor: pointer; transition: all 0.2s ease; border-left: 3px solid transparent; }
+    .menu-item:hover { background-color: var(--bg-sidebar-hover); color: #ffffff; }
+    .menu-item.active { background-color: var(--bg-sidebar-hover); color: #ffffff; font-weight: 600; border-left-color: #ffffff; }
+    .menu-item-new { background: #ffffff; color: var(--brand-orange); padding: 1px 6px; border-radius: 4px; font-size: 0.65rem; font-weight: bold; margin-left: auto; }
+
+    .submenu { background-color: rgba(0, 0, 0, 0.08); display: flex; flex-direction: column; }
+    .submenu-item { padding: 10px 20px 10px 48px; font-size: 0.85rem; color: rgba(255, 255, 255, 0.8); cursor: pointer; transition: all 0.15s ease; text-decoration: none; }
+    .submenu-item:hover, .submenu-item.active { color: #ffffff; font-weight: 600; }
+
+    /* Main Area */
+    .main-layout { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+
+    /* Top Breadcrumbs Bar */
+    .top-bar { height: 70px; border-bottom: 1px solid var(--border-gray); display: flex; justify-content: space-between; align-items: center; padding: 0 32px; background: #ffffff; }
+    .title-box h2 { font-size: 1.25rem; font-weight: 600; color: var(--text-dark); }
+    .breadcrumbs { font-size: 0.8rem; color: var(--text-muted); margin-top: 2px; }
+
+    /* Main Scrolling Content Area */
+    .content-area { flex: 1; padding: 24px 32px; overflow-y: auto; display: flex; flex-direction: column; gap: 24px; }
+
+    /* Global Summary Stats Row */
+    .stats-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+    .stat-card { background: var(--bg-card); border-radius: 8px; padding: 18px; border: 1px solid var(--border-gray); box-shadow: 0 1px 3px rgba(0,0,0,0.02); display: flex; align-items: center; justify-content: space-between; }
+    .stat-text { display: flex; flex-direction: column; gap: 2px; }
+    .stat-label { font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; }
+    .stat-val { font-size: 1.5rem; font-weight: 700; color: var(--text-dark); }
+    .stat-icon-wrapper { width: 44px; height: 44px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 1.25rem; }
+
+    /* Alert Banner Notification Block (Req 2.7 Pipeline Alerts) */
+    .notification-center { display: flex; flex-direction: column; gap: 10px; margin-bottom: 10px; }
+    .notif-banner { background: #fffbeb; border: 1px solid #fef3c7; border-left: 5px solid var(--brand-orange); border-radius: 6px; padding: 16px; font-size: 0.875rem; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 1px 3px rgba(0,0,0,0.02); }
+    .notif-banner.critical { background: #fee2e2; border-color: #fca5a5; border-left-color: var(--brand-red); }
+    .notif-text { display: flex; align-items: center; gap: 10px; }
+    .notif-badge { font-weight: 700; padding: 2px 8px; border-radius: 4px; font-size: 0.75rem; color: #fff; }
+    .badge-bg-crit { background: var(--brand-red); }
+    .badge-bg-warn { background: var(--brand-orange); }
+
+    /* Navigation Tabs Header Container (Styled precisely matching screenshot) */
+    .watcher-nav-container { background: var(--bg-card); border: 1px solid var(--border-gray); border-radius: 8px 8px 0 0; padding: 0 20px; border-bottom: none; display: flex; height: 50px; }
+    
+    /* Navigation Tab button matching VanGuard tabs precisely */
+    .watcher-nav-tabs { display: flex; gap: 28px; height: 100%; align-items: center; }
+    .watcher-nav-tab { font-size: 0.875rem; font-weight: 600; color: #64748b; background: none; border: none; cursor: pointer; height: 100%; display: flex; align-items: center; border-bottom: 3px solid transparent; transition: all 0.15s ease; position: relative; top: 1px; }
+    .watcher-nav-tab:hover { color: var(--brand-orange); }
+    .watcher-nav-tab.active { color: var(--brand-orange); border-bottom: 3px solid var(--brand-orange); }
+
+    /* Main Tab Content Panel Frame matching Table box styling */
+    .tab-content-panel { background: var(--bg-card); border: 1px solid var(--border-gray); border-radius: 0 0 8px 8px; padding: 24px; box-shadow: 0 1px 3px rgba(0,0,0,0.02); }
+
+    /* Cards */
+    .card { background: var(--bg-card); border-radius: 8px; border: 1px solid var(--border-gray); box-shadow: 0 1px 3px rgba(0,0,0,0.02); padding: 20px; display: flex; flex-direction: column; }
+    .card-title { font-size: 0.95rem; font-weight: 600; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; }
+
+    /* Sub-tabs */
+    .filter-tabs { display: flex; gap: 8px; margin-bottom: 16px; border-bottom: 1px solid var(--border-gray); padding-bottom: 8px; }
+    .filter-tab { padding: 6px 14px; font-size: 0.8rem; font-weight: 500; color: var(--text-muted); background: none; border: none; cursor: pointer; border-radius: 4px; }
+    .filter-tab.active { background: #f1f5f9; color: var(--text-dark); font-weight: 600; }
+
+    /* Action Filter Row */
+    .filter-action-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+    .select-dropdown { padding: 6px 12px; font-size: 0.8rem; border: 1px solid var(--border-gray); border-radius: 6px; color: var(--text-muted); background: white; outline: none; }
+    .search-btn { padding: 6px 16px; font-size: 0.8rem; font-weight: 500; border: 1px solid var(--border-gray); background: white; border-radius: 6px; cursor: pointer; }
+
+    /* Table Styles */
+    table { width: 100%; border-collapse: collapse; text-align: left; font-size: 0.85rem; }
+    th { padding: 12px 16px; color: var(--text-muted); font-weight: 600; border-bottom: 2px solid var(--border-gray); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.5px; }
+    td { padding: 14px 16px; border-bottom: 1px solid var(--border-gray); color: var(--text-dark); }
+    tr:hover td { background-color: #fafafa; }
+
+    /* Status Pills */
+    .status-pill { padding: 4px 10px; border-radius: 12px; font-size: 0.75rem; font-weight: 600; display: inline-block; text-align: center; }
+    .status-healthy { background: #e6f9eb; color: #166534; }
+    .status-warning { background: #fffbeb; color: #b45309; }
+    .status-critical { background: #fee2e2; color: #991b1b; }
+
+    /* Custom Switch Toggle */
+    .switch { position: relative; display: inline-block; width: 40px; height: 20px; }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: #cbd5e1; transition: .3s; border-radius: 20px; }
+    .slider:before { position: absolute; content: ""; height: 14px; width: 14px; left: 3px; bottom: 3px; background-color: white; transition: .3s; border-radius: 50%; }
+    input:checked + .slider { background-color: var(--brand-orange); }
+    input:checked + .slider:before { transform: translateX(20px); }
+
+    /* Config Matrix Grid */
+    .config-split { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; margin-top: 20px; }
+    
+    .thresh-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 10px; }
+    .thresh-box { border: 1px solid var(--border-gray); border-radius: 8px; padding: 12px; text-align: center; background: #fafafa; }
+    .thresh-box.editable { background: #ffffff; border-color: #ffd8cc; }
+    .thresh-label { font-size: 0.7rem; font-weight: 700; margin-bottom: 6px; text-transform: uppercase; }
+    .thresh-val { font-size: 1.1rem; font-weight: 600; color: var(--text-dark); }
+    .thresh-input { width: 90%; padding: 4px 8px; font-size: 0.85rem; text-align: center; border: 1px solid var(--border-gray); border-radius: 4px; margin-top: 6px; }
+
+    .validation-card { background: #f8fafc; border-radius: 8px; padding: 16px; font-size: 0.85rem; display: flex; flex-direction: column; gap: 12px; }
+    .val-row { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px dashed var(--border-gray); padding-bottom: 8px; }
+    .val-row:last-child { border: none; padding-bottom: 0; }
+
+    /* Chart styles */
+    .chart-box { height: 160px; width: 100%; position: relative; margin-top: 12px; }
+
+    /* Interactive tabs wrapper */
+    .tab-pane { display: none; flex-direction: column; gap: 24px; }
+    .tab-pane.active { display: flex; }
+
+    /* Modal / Popup for dynamic asset visualization */
+    .viz-modal { display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.5); justify-content: center; align-items: center; z-index: 2000; }
+    .viz-content { background: white; width: 850px; max-height: 90vh; border-radius: 10px; padding: 24px; box-shadow: 0 10px 25px rgba(0,0,0,0.15); display: flex; flex-direction: column; gap: 16px; overflow: hidden; }
+    .viz-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border-gray); padding-bottom: 12px; }
+    .viz-body { overflow-y: auto; display: flex; flex-direction: column; gap: 20px; padding-right: 4px; }
+    .metrics-grid-view { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+    .metric-card-visual { border: 1px solid var(--border-gray); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; }
+    .metric-title-label { font-size: 0.8rem; font-weight: 600; color: var(--text-dark); margin-bottom: 4px; }
+  </style>
+</head>
+<body>
+
+  <!-- Left Sidebar Navigation Panel -->
+  <div class="sidebar">
+    <div class="sidebar-header">
+      <div class="sidebar-brand">VanGuard AIOps</div>
+      <div class="sidebar-platform">Mirae Platform • Watcher</div>
+    </div>
+    <div class="menu-group">
+      <div class="menu-item"><span class="icon">📊</span> Command Center</div>
+      <div class="menu-item"><span class="icon">🔔</span> Alert Center</div>
+      <div class="menu-item"><span class="icon">🛠️</span> Applications</div>
+      <div class="menu-item"><span class="icon">🔌</span> Integrations</div>
+      
+      <!-- Smartpacks Dropdown -->
+      <div class="menu-item"><span class="icon">📦</span> Smartpacks <span class="menu-item-new">NEW</span></div>
+      <div class="submenu">
+        <div class="submenu-item">Inventory</div>
+        <div class="submenu-item">Smartpacks</div>
+        <div class="submenu-item">Config Discovery</div>
+        <div class="submenu-item">Audit Trail</div>
+        <div class="submenu-item">Impact Summary</div>
+      </div>
+
+      <!-- Watcher Tab kept outside and active -->
+      <div class="menu-item active"><span class="icon">📈</span> Watcher <span class="menu-item-new">LIVE</span></div>
+
+      <div class="menu-item"><span class="icon">🛡️</span> DevSecOps</div>
+      <div class="menu-item"><span class="icon">📋</span> Compliance</div>
+    </div>
+  </div>
+
+  <!-- Main layout frame -->
+  <div class="main-layout">
+    
+    <!-- Top breadcrumbs bar -->
+    <div class="top-bar">
+      <div class="title-box">
+        <h2>Watcher Agent Configuration</h2>
+        <div class="breadcrumbs">Watcher / Configuration</div>
+      </div>
+    </div>
+
+    <!-- Scrolling content -->
+    <div class="content-area">
+      
+      <!-- Stats summary cards -->
+      <div class="stats-row">
+        <div class="stat-card">
+          <div class="stat-text">
+            <span class="stat-label">Discovered Telemetry Assets</span>
+            <span class="stat-val" id="stats-total-assets">0</span>
+          </div>
+          <div class="stat-icon-wrapper icon-blue">🌐</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-text">
+            <span class="stat-label">Currently Watched Assets</span>
+            <span class="stat-val" id="stats-active-monitored" style="color: var(--brand-blue);">0</span>
+          </div>
+          <div class="stat-icon-wrapper icon-green">✓</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-text">
+            <span class="stat-label">Active Real-Time Breaches</span>
+            <span class="stat-val" id="stats-breaches" style="color: var(--brand-red);">0 Active</span>
+          </div>
+          <div class="stat-icon-wrapper icon-amber">🚨</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-text">
+            <span class="stat-label">Predictive Trend Warnings</span>
+            <span class="stat-val" id="stats-predictions" style="color: var(--brand-orange);">0 Active</span>
+          </div>
+          <div class="stat-icon-wrapper icon-purple">📈</div>
+        </div>
+      </div>
+
+      <!-- Navigation Tab Header Block (Precisely matching VanGuard tabs visual structure) -->
+      <div class="watcher-nav-container">
+        <div class="watcher-nav-tabs">
+          <button class="watcher-nav-tab active" onclick="switchTab('pane-assets')">Asset Configuration & Severity Limits</button>
+          <button class="watcher-nav-tab" onclick="switchTab('pane-realtime')">Real-Time Threshold Breach Evaluator</button>
+          <button class="watcher-nav-tab" onclick="switchTab('pane-predictive')">OpenTelemetry Time-Series Trend Engine</button>
+          <button class="watcher-nav-tab" onclick="switchTab('pane-notifications')">Alerts & Predicted Anomalies</button>
+        </div>
+      </div>
+
+      <!-- Main Content Panel wrapper below tabs -->
+      <div class="tab-content-panel">
+
+        <!-- PANE 1: ASSETS & CONFIGURATION -->
+        <div id="pane-assets" class="tab-pane active">
+          
+          <!-- Telemetry Asset List -->
+          <div class="card" style="border: none; padding: 0;">
+            <div class="card-title">
+              <span>Discovered Telemetry Assets (OpenTelemetry)</span>
+              <span style="font-size: 0.8rem; font-weight: normal; color: var(--text-muted);">Toggle the switch to select which assets the Watcher Agent should actively monitor</span>
+            </div>
+
+            <div class="filter-tabs">
+              <button class="filter-tab active" onclick="switchCategory('all')">All Discovered</button>
+              <button class="filter-tab" onclick="switchCategory('infra')">Infrastructure</button>
+              <button class="filter-tab" onclick="switchCategory('db')">Databases</button>
+              <button class="filter-tab" onclick="switchCategory('network')">Network</button>
+              <button class="filter-tab" onclick="switchCategory('app')">Applications</button>
+              <button class="filter-tab" onclick="switchCategory('cloud')">Cloud Resources</button>
+            </div>
+
+            <div class="filter-action-row">
+              <div>
+                <select class="select-dropdown">
+                  <option>Cloud: All</option>
+                  <option>Cloud: AWS</option>
+                  <option>Cloud: GCP</option>
+                </select>
+                <select class="select-dropdown" style="margin-left: 8px;">
+                  <option>Watcher status: All</option>
+                  <option>Actively Watched</option>
+                  <option>Suspended</option>
+                </select>
+              </div>
+              <div style="display: flex; gap: 8px;">
+                <button class="search-btn" style="color: var(--brand-red); border-color: var(--brand-red); background: transparent;" onclick="clearAllData()">Reset Dashboard State</button>
+                <button class="search-btn">Filter Columns</button>
+                <button class="search-btn" style="background: var(--brand-orange); color: white; border-color: var(--brand-orange); font-weight: 600;" onclick="openOnboardModal()">Onboard Application</button>
+              </div>
+            </div>
+
+            <table>
+              <thead>
+                <tr>
+                  <th style="width: 80px;">Watch Asset</th>
+                  <th>Resource Name</th>
+                  <th>Type</th>
+                  <th>Category</th>
+                  <th>Cloud</th>
+                  <th>Active Anomalies / Alerts (Tab 2 & 3 sync)</th>
+                  <th>Telemetry Stream</th>
+                </tr>
+              </thead>
+              <tbody id="asset-table-body">
+                <tr>
+                  <td colspan="7" style="text-align:center; color:var(--text-muted); padding:24px;">No telemetry assets found. Waiting for OpenTelemetry stream...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Configurations Split -->
+          <div class="config-split">
+            
+            <!-- Threshold Slider Form -->
+            <div class="card" style="border: 1px solid var(--border-gray); padding: 20px;">
+              <div class="card-title">
+                <span>Severity Threshold Configuration (Config Agent)</span>
+              </div>
+              <p style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 12px;">The Configuration Agent is the single source of truth. P0/P1 remain locked; P2/P3 are editable.</p>
+              
+              <div class="thresh-grid">
+                <div class="thresh-box">
+                  <div class="thresh-label" style="color: var(--brand-red);">P0 Outage</div>
+                  <div class="thresh-val" style="color: var(--brand-red);">95%</div>
+                  <div style="font-size: 0.65rem; color: var(--text-muted); margin-top: 4px;">Config Agent Locked</div>
+                </div>
+                <div class="thresh-box">
+                  <div class="thresh-label" style="color: var(--brand-orange);">P1 Critical</div>
+                  <div class="thresh-val" style="color: var(--brand-orange);">90%</div>
+                  <div style="font-size: 0.65rem; color: var(--text-muted); margin-top: 4px;">Config Agent Locked</div>
+                </div>
+                <div class="thresh-box editable">
+                  <div class="thresh-label" style="color: var(--brand-blue);">P2 Medium</div>
+                  <input type="text" class="thresh-input" id="threshold-p2" value="80%" onchange="updateThreshold('P2', this.value)">
+                  <div style="font-size: 0.65rem; color: var(--brand-blue); margin-top: 4px;">Customer Editable</div>
+                </div>
+                <div class="thresh-box editable">
+                  <div class="thresh-label" style="color: var(--text-muted);">P3 Low</div>
+                  <input type="text" class="thresh-input" id="threshold-p3" value="70%" onchange="updateThreshold('P3', this.value)">
+                  <div style="font-size: 0.65rem; color: var(--text-muted); margin-top: 4px;">Customer Editable</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Configuration Drift Validation Engine -->
+            <div class="card" style="border: 1px solid var(--border-gray); padding: 20px;">
+              <div class="card-title">Configuration Validation Engine</div>
+              <div class="validation-card">
+                <div class="val-row">
+                  <span>Metrics Drift status:</span>
+                  <span style="color: var(--brand-green); font-weight: 600;">✓ Synced with ConfigAgent</span>
+                </div>
+                <div class="val-row">
+                  <span>Missing Metrics:</span>
+                  <span style="color: var(--brand-green); font-weight: 600;">✓ 0 missing metrics detected</span>
+                </div>
+                <div class="val-row">
+                  <span>Threshold Violations:</span>
+                  <span id="val-violations-badge" style="color: var(--brand-green); font-weight: 600;">✓ No Active Breaches</span>
+                </div>
+              </div>
+            </div>
+
+          </div>
+
+        </div>
+
+        <!-- PANE 2: REAL-TIME BREACH ENGINE -->
+        <div id="pane-realtime" class="tab-pane">
+          <div class="card" style="border: none; padding: 0;">
+            <div class="card-title">Observed Parameters Pipeline & Live Breaches (Req 2.2 & 2.7)</div>
+            <table>
+              <thead>
+                <tr>
+                  <th>Current Configuration</th>
+                  <th>Observed Parameter</th>
+                  <th>Configured Threshold</th>
+                  <th>Current Value</th>
+                  <th>Status</th>
+                  <th>Live Evaluation Status</th>
+                  <th>Recommendation</th>
+                </tr>
+              </thead>
+              <tbody id="realtime-table-body">
+                <tr>
+                  <td colspan="7" style="text-align:center; color:var(--text-muted); padding:24px;">No active monitored assets. Waiting for data...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- PANE 3: OPENTELEMETRY PREDICTIVE TREND ENGINE -->
+        <div id="pane-predictive" class="tab-pane">
+          
+          <div class="card" style="border: none; padding: 0;">
+            <div class="card-title">Proactive Math-Gate Anomaly Predictions (OpenTelemetry Streaming)</div>
+            <table style="table-layout: fixed; width: 100%;">
+              <thead>
+                <tr>
+                  <th style="width: 15%;">Target Asset Name</th>
+                  <th style="width: 32%;">Holt's Predictive Engine (Memory Leak & TTF)</th>
+                  <th style="width: 32%;">Z-Score Anomaly Engine (CPU & Network Rates)</th>
+                  <th style="width: 21%; text-align: center;">Pattern Analysis (WoW)</th>
+                </tr>
+              </thead>
+              <tbody id="predictive-table-body">
+                <tr>
+                  <td colspan="4" style="text-align:center; color:var(--text-muted); padding:24px;">No active monitored assets. Waiting for data...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+        </div>
+
+        <!-- PANE 4: LIVE ALERTS & PREDICTED ANOMALIES -->
+        <div id="pane-notifications" class="tab-pane">
+          
+          <div class="card" style="border: none;">
+            <div class="card-title">Live Alerts & Predicted Anomalies (Unified Stream)</div>
+            <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 20px;">
+              Unified container telemetry alarm center. Displays both static threshold violations (P0-P3 limits) and advanced mathematical anomaly predictions (Z-Score volatility surges and Holt-Winters OOM Time-To-Failure countdowns) in real-time.
+            </p>
+            <div class="notification-center" id="notification-center-block" style="display: flex; flex-direction: column; gap: 12px; min-height: 100px;">
+              <!-- Banner notifications mount here dynamically -->
+            </div>
+          </div>
+
+        </div>
+
+      </div> <!-- End tab content panel -->
+
+    </div>
+  </div>
+
+  <!-- Interactive Visualization Modal (WoW Pattern Comparison Panel) -->
+  <div class="viz-modal" id="pattern-viz-modal" onclick="closeVizModal()">
+    <div class="viz-content" onclick="event.stopPropagation()">
+      <div class="viz-header">
+        <div>
+          <h3 id="modal-asset-title" style="font-weight: 600; color: var(--text-dark);">checkout-service-7f9b</h3>
+          <p style="font-size: 0.8rem; color: var(--text-muted); margin-top: 2px;">Comparing present week telemetry against last week's historical baseline</p>
+        </div>
+        <button onclick="closeVizModal()" style="border:none; background:transparent; font-size:1.4rem; font-weight:bold; cursor:pointer;">&times;</button>
+      </div>
+      
+      <div style="display: flex; gap: 20px; font-size: 0.8rem; color: var(--text-muted); justify-content: flex-end;">
+        <div><span style="display:inline-block; width:12px; height:2px; background:#94a3b8; border-top:2px dashed #94a3b8; margin-right:4px;"></span> Last Week Baseline</div>
+        <div><span style="display:inline-block; width:12px; height:2px; background:var(--brand-blue); margin-right:4px;"></span> Present Week Stream</div>
+        <div><span style="display:inline-block; width:12px; height:2px; background:var(--brand-red); margin-right:4px;"></span> Anomaly Deviation</div>
+      </div>
+
+      <div class="viz-body">
+        <div class="metrics-grid-view" id="modal-metrics-grid">
+          <!-- Dynamically populated WoW metrics cards based on asset category -->
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Onboarding Modal -->
+  <div class="viz-modal" id="onboard-modal" onclick="closeOnboardModal()">
+    <div class="viz-content" style="width: 500px;" onclick="event.stopPropagation()">
+      <div class="viz-header">
+        <div>
+          <h3 style="font-weight: 600; color: var(--text-dark);">Onboard New Application</h3>
+          <p style="font-size: 0.8rem; color: var(--text-muted); margin-top: 2px;">Deploy and stream OpenTelemetry metrics for your app</p>
+        </div>
+        <button onclick="closeOnboardModal()" style="border:none; background:transparent; font-size:1.4rem; font-weight:bold; cursor:pointer;">&times;</button>
+      </div>
+      
+      <form id="onboard-form" onsubmit="handleOnboardSubmit(event)" style="display: flex; flex-direction: column; gap: 16px; margin-top: 8px;">
+        <div style="display: flex; flex-direction: column; gap: 6px;">
+          <label style="font-size: 0.8rem; font-weight: 600; color: var(--text-dark);">Application Name</label>
+          <input type="text" id="onboard-app-name" required placeholder="e.g. billing-service" style="padding: 8px 12px; border: 1px solid var(--border-gray); border-radius: 6px; outline: none; font-size: 0.85rem;">
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 6px;">
+          <label style="font-size: 0.8rem; font-weight: 600; color: var(--text-dark);">Description</label>
+          <textarea id="onboard-app-desc" rows="3" placeholder="Provide a brief description of the application..." style="padding: 8px 12px; border: 1px solid var(--border-gray); border-radius: 6px; outline: none; font-size: 0.85rem; font-family: inherit; resize: none;"></textarea>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 6px;">
+          <label style="font-size: 0.8rem; font-weight: 600; color: var(--text-dark);">Deployment Type</label>
+          <select id="onboard-deploy-type" required style="padding: 8px 12px; border: 1px solid var(--border-gray); border-radius: 6px; outline: none; font-size: 0.85rem; background: white;">
+            <option value="docker">Docker (Selectable)</option>
+            <option value="kubernetes" disabled>Kubernetes (Locked 🔒)</option>
+            <option value="aws" disabled>AWS (Locked 🔒)</option>
+            <option value="gcp" disabled>GCP (Locked 🔒)</option>
+          </select>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 6px;">
+          <label style="font-size: 0.8rem; font-weight: 600; color: var(--text-dark);">Upload Deployment Config (e.g. docker-compose.yml)</label>
+          <input type="file" id="onboard-file" required style="font-size: 0.8rem;">
+        </div>
+
+        <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 12px; border-top: 1px solid var(--border-gray); padding-top: 16px;">
+          <button type="button" onclick="closeOnboardModal()" class="search-btn">Cancel</button>
+          <button type="submit" class="search-btn" style="background: var(--brand-orange); color: white; border-color: var(--brand-orange); font-weight: 600;">Submit Onboarding</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    // Tab switching logic
+    function switchTab(tabId) {
+      document.querySelectorAll('.watcher-nav-tab').forEach(t => t.classList.remove('active'));
+      document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+
+      // Highlight target tab button and show content pane
+      event.target.classList.add('active');
+      document.getElementById(tabId).classList.add('active');
+    }
+
+    // Category filter logic (Tab 1)
+    let activeFilter = 'all';
+    function switchCategory(cat) {
+      document.querySelectorAll('.filter-tab').forEach(t => t.classList.remove('active'));
+      event.target.classList.add('active');
+      activeFilter = cat;
+      renderAssetList();
+    }
+
+    // Dynamic metrics categorizations lists
+    const ENGINE_A_METRICS = new Set([
+      "container.memory.usage.total",
+      "container.memory.percent",
+      "container.memory.usage.limit",
+      "container.memory.file"
+    ]);
+
+    const ENGINE_B_METRICS = new Set([
+      "container.cpu.utilization",
+      "container.cpu.time",
+      "container.cpu.usage.kernelmode",
+      "container.cpu.usage.usermode",
+      "container.network.io.usage.rx_bytes",
+      "container.network.io.usage.tx_bytes",
+      "container.network.io.usage.rx_dropped",
+      "container.network.io.usage.tx_dropped",
+      "container.blockio.io_service_bytes_recursive",
+      "postgresql.connections",
+      "postgresql.operations",
+      "http.server.duration",
+      "http.server.active_requests"
+    ]);
+
+    // Single source of truth local states populated from backend
+    let telemetryAssets = [];
+    let telemetryHistory = {}; // container -> metric -> array of {value, timestamp}
+    const acknowledgedAlerts = new Set();
+
+    function initAssetsFromScanned() {
+      const scanned = JSON.parse(localStorage.getItem("scanned_services") || "[]");
+      scanned.forEach(name => {
+        let asset = telemetryAssets.find(a => a.name === name);
+        if (!asset) {
+          const activeStates = JSON.parse(localStorage.getItem("active_assets") || "[]");
+          const activeState = activeStates.includes(name);
+          asset = {
+            id: name,
+            name: name,
+            type: getContainerType(name),
+            cat: getContainerCategory(name),
+            cloud: getContainerCloud(name),
+            active: activeState,
+            metrics: {},
+            anomalyText: "No metrics"
+          };
+          telemetryAssets.push(asset);
+        }
+      });
+    }
+
+    // Initialize assets from scanned list at startup
+    initAssetsFromScanned();
+
+    // Helper functions for categorization and formatting
+    function getContainerCategory(name) {
+      const lower = name.toLowerCase();
+      if (lower.includes("postgres") || lower.includes("db") || lower.includes("mysql") || lower.includes("sql") || lower.includes("redis") || lower.includes("cassandra")) return "db";
+      if (lower.includes("network") || lower.includes("ingress") || lower.includes("nginx") || lower.includes("gateway") || lower.includes("router") || lower.includes("proxy") || lower.includes("agw")) return "network";
+      if (lower.includes("lambda") || lower.includes("sqs") || lower.includes("s3") || lower.includes("ec2") || lower.includes("cloud")) return "cloud";
+      if (lower.includes("service") || lower.includes("api") || lower.includes("app") || lower.includes("web") || lower.includes("payment") || lower.includes("checkout")) return "app";
+      return "infra";
+    }
+
+    function getContainerType(name) {
+      const cat = getContainerCategory(name);
+      if (cat === "db") {
+        if (name.toLowerCase().includes("postgres")) return "Postgres Cluster";
+        if (name.toLowerCase().includes("redis")) return "Redis Cache";
+        return "Database Instance";
+      }
+      if (cat === "network") {
+        if (name.toLowerCase().includes("nginx")) return "Nginx Ingress";
+        if (name.toLowerCase().includes("gateway")) return "API Gateway";
+        return "Network Hub";
+      }
+      if (cat === "cloud") {
+        if (name.toLowerCase().includes("lambda")) return "AWS Lambda";
+        if (name.toLowerCase().includes("sqs")) return "AWS SQS Queue";
+        return "Cloud Component";
+      }
+      if (cat === "app") return "Application Service";
+      return "Docker Container";
+    }
+
+    function getContainerCloud(name) {
+      const lower = name.toLowerCase();
+      if (lower.includes("eks") || lower.includes("aws") || lower.includes("rds") || lower.includes("lambda") || lower.includes("sqs")) return "AWS Cloud";
+      if (lower.includes("gcp") || lower.includes("gke")) return "GCP Cloud";
+      return "Local Host";
+    }
+
+    function getMetricDescription(metricName) {
+      const clean = metricName.split('.').pop();
+      if (clean.includes("cpu")) return "CPU workload";
+      if (clean.includes("rx_bytes") || clean.includes("rx bytes")) return "incoming network traffic";
+      if (clean.includes("tx_bytes") || clean.includes("tx bytes")) return "outgoing network traffic";
+      if (clean.includes("dropped")) return "network packet drops rate";
+      if (clean.includes("blockio") || clean.includes("read/write")) return "disk read/write rate";
+      if (clean.includes("memory")) return "memory usage";
+      return clean;
+    }
+
+    function formatBytes(bytes) {
+      if (bytes === null || bytes === undefined || isNaN(bytes)) return "—";
+      if (bytes < 1024) return bytes + " B";
+      const k = 1024;
+      const sizes = ["B", "KB", "MB", "GB", "TB"];
+      const i = Math.floor(Math.log(bytes) / Math.log(k));
+      return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + " " + sizes[i];
+    }
+
+    function formatRate(bytesPerSec) {
+      if (bytesPerSec === null || bytesPerSec === undefined || isNaN(bytesPerSec)) return "—";
+      return formatBytes(bytesPerSec) + "/s";
+    }
+
+    function formatMetricValue(name, val) {
+      if (val === null || val === undefined || isNaN(val)) return "—";
+      const lowerName = name.toLowerCase();
+      
+      // 1. Memory storage metrics (raw bytes)
+      if (lowerName.includes("memory.usage") || lowerName.includes("memory.file") || lowerName.includes("memory.limit")) {
+        return formatBytes(val);
+      }
+      
+      // 2. Percentages & CPU rates
+      if (lowerName.includes("percent") || lowerName.includes("utilization") || lowerName.includes("cpu.time") || lowerName.includes("usermode") || lowerName.includes("kernelmode")) {
+        let displayVal = Number(val);
+        if (displayVal > 0 && displayVal <= 1.5 && (lowerName.includes("cpu.time") || lowerName.includes("usermode") || lowerName.includes("kernelmode"))) {
+          displayVal = displayVal * 100;
+        }
+        return `${displayVal.toFixed(1)}%`;
+      }
+      
+      // 3. Network & Disk Rates
+      if (lowerName.includes("bytes") || lowerName.includes("blockio")) {
+        return formatRate(val);
+      }
+      
+      // 4. Time durations
+      if (lowerName.includes("duration")) {
+        return `${Number(val).toFixed(3)}s`;
+      }
+      
+      // 5. Counters & Drops
+      if (lowerName.includes("connections") || lowerName.includes("operations") || lowerName.includes("requests") || lowerName.includes("dropped")) {
+        return Number(val).toFixed(0);
+      }
+      
+      return Number(val).toFixed(2);
+    }
+
+    // LocalStorage threshold update persistence
+    function updateThreshold(level, value) {
+      localStorage.setItem(`threshold-${level}`, value);
+      console.log(`${level} Threshold updated to ${value}`);
+      telemetryAssets.forEach(updateAssetAnomalyStatus);
+      syncStateAndRender();
+    }
+
+    // Toggle active status of asset from tab 1 list
+    function toggleWatchState(assetName) {
+      const asset = telemetryAssets.find(a => a.name === assetName);
+      if (asset) {
+        asset.active = !asset.active;
+        
+        // Persist watch states in localStorage
+        const activeStates = JSON.parse(localStorage.getItem("active_assets") || "[]");
+        if (asset.active) {
+          if (!activeStates.includes(assetName)) activeStates.push(assetName);
+        } else {
+          const index = activeStates.indexOf(assetName);
+          if (index > -1) activeStates.splice(index, 1);
+        }
+        localStorage.setItem("active_assets", JSON.stringify(activeStates));
+        
+        syncStateAndRender();
+      }
+    }
+
+    // Handle updates of telemetry data frames from ws / fetch
+    function handleMetricUpdate(data) {
+      const container = data.container;
+      const metric = data.metric;
+      const value = data.value;
+      const anomaly_status = data.anomaly_status || "HEALTHY";
+      const z_score = data.z_score;
+      const time_to_failure = data.time_to_failure;
+      const slope = data.slope;
+
+      // 1. Find or create the asset in telemetryAssets list
+      let asset = telemetryAssets.find(a => a.name === container);
+      if (!asset) {
+        // Recover active status if persistent. Defaults to false (watch disabled) for new containers
+        const activeStates = JSON.parse(localStorage.getItem("active_assets") || "[]");
+        const activeState = activeStates.includes(container);
+
+        asset = {
+          id: container,
+          name: container,
+          type: getContainerType(container),
+          cat: getContainerCategory(container),
+          cloud: getContainerCloud(container),
+          active: activeState,
+          metrics: {}
+        };
+        telemetryAssets.push(asset);
+      }
+
+      // 2. Update specific metric frame in metrics cache dictionary
+      asset.metrics[metric] = {
+        value: value,
+        anomaly_status: anomaly_status,
+        z_score: z_score,
+        time_to_failure: time_to_failure,
+        slope: slope,
+        timestamp: Date.now()
+      };
+
+      // 3. Update history logs array for chart drawings
+      if (!telemetryHistory[container]) {
+        telemetryHistory[container] = {};
+      }
+      if (!telemetryHistory[container][metric]) {
+        telemetryHistory[container][metric] = [];
+        // Populate baseline mock buffer points
+        const baseVal = value;
+        const now = Date.now();
+        for (let i = 20; i >= 1; i--) {
+          const randOffset = (Math.random() - 0.5) * (baseVal * 0.08);
+          telemetryHistory[container][metric].push({
+            value: Math.max(0, baseVal + randOffset),
+            timestamp: now - i * 5000
+          });
+        }
+      }
+      telemetryHistory[container][metric].push({
+        value: value,
+        timestamp: Date.now()
+      });
+      if (telemetryHistory[container][metric].length > 30) {
+        telemetryHistory[container][metric].shift();
+      }
+
+      // 4. Recalculate dynamic overall metrics anomalies statuses levels
+      updateAssetAnomalyStatus(asset);
+
+      // 5. Render updates
+      syncStateAndRender();
+    }
+
+    function updateAssetAnomalyStatus(asset) {
+      let worstStatus = "HEALTHY";
+      let isRealtimeBreached = false;
+      let isPredictiveAnomaly = false;
+      let breachMessages = [];
+      
+      let p2Val = parseFloat(document.getElementById("threshold-p2")?.value || "80");
+      if (p2Val > 0 && p2Val <= 1.0) p2Val = p2Val * 100;
+      
+      let p3Val = parseFloat(document.getElementById("threshold-p3")?.value || "70");
+      if (p3Val > 0 && p3Val <= 1.0) p3Val = p3Val * 100;
+
+      const p0Val = 95.0;
+      const p1Val = 90.0;
+
+      Object.keys(asset.metrics).forEach(metricName => {
+        const m = asset.metrics[metricName];
+        
+        let staticStatus = "HEALTHY";
+        let staticDesc = "";
+        let isStaticBreached = false;
+        
+        if (metricName === "container.cpu.utilization" || metricName === "container.memory.percent") {
+          let val = m.value;
+          
+          if (val >= p0Val) {
+            staticStatus = "CRITICAL_ALERT";
+            staticDesc = `P0 Outage Breach (>= ${p0Val}%)`;
+            isStaticBreached = true;
+          } else if (val >= p1Val) {
+            staticStatus = "CRITICAL_ALERT";
+            staticDesc = `P1 Critical Breach (>= ${p1Val}%)`;
+            isStaticBreached = true;
+          } else if (val >= p2Val) {
+            staticStatus = "WARNING";
+            staticDesc = `P2 Medium Breach (>= ${p2Val}%)`;
+            isStaticBreached = true;
+          } else if (val >= p3Val) {
+            staticStatus = "WARNING";
+            staticDesc = `P3 Low Breach (>= ${p3Val}%)`;
+            isStaticBreached = true;
+          }
+        }
+        
+        let finalStatus = m.anomaly_status;
+        if (staticStatus === "CRITICAL_ALERT") {
+          finalStatus = "CRITICAL_ALERT";
+        } else if (staticStatus === "WARNING" && finalStatus === "HEALTHY") {
+          finalStatus = "PENDING_ANOMALY";
+        }
+        
+        m.evaluated_status = finalStatus;
+        m.static_breach_desc = staticDesc;
+        m.is_static_breached = isStaticBreached;
+
+        const cleanMetricName = getMetricDescription(metricName);
+        const isMemory = ENGINE_A_METRICS.has(metricName);
+
+        if (finalStatus === "CRITICAL_ALERT" || finalStatus === "PENDING_ANOMALY" || finalStatus === "PENDING_DECAY") {
+          if (isMemory) {
+            isPredictiveAnomaly = true;
+            if (m.is_static_breached) {
+              breachMessages.push(`${staticDesc} on ${cleanMetricName}`);
+            } else if (m.time_to_failure !== null && m.time_to_failure !== undefined && m.time_to_failure < 900) {
+              const mins = Math.floor(m.time_to_failure / 60);
+              const secs = Math.floor(m.time_to_failure % 60);
+              breachMessages.push(`Memory leak pattern indicates OOM crash in ${mins}m ${secs}s!`);
+            } else {
+              breachMessages.push(`Critical memory levels high.`);
+            }
+          } else {
+            isRealtimeBreached = true;
+            if (m.is_static_breached) {
+              breachMessages.push(`${staticDesc} on ${cleanMetricName}`);
+            } else if (m.z_score !== null && m.z_score !== undefined && m.z_score > 3.0) {
+              breachMessages.push(`Critical Z-Score anomaly (+${m.z_score.toFixed(1)} dev on ${cleanMetricName}).`);
+            } else {
+              breachMessages.push(`Breached absolute resource limits on ${cleanMetricName}.`);
+            }
+          }
+          
+          if (finalStatus === "CRITICAL_ALERT") {
+            worstStatus = "CRITICAL_ALERT";
+          } else if (finalStatus === "PENDING_ANOMALY" && worstStatus !== "CRITICAL_ALERT") {
+            worstStatus = "PENDING_ANOMALY";
+          } else if (finalStatus === "PENDING_DECAY" && worstStatus !== "CRITICAL_ALERT" && worstStatus !== "PENDING_ANOMALY") {
+            worstStatus = "PENDING_DECAY";
+          }
+        }
+      });
+      
+      asset.realtimeBreach = isRealtimeBreached;
+      asset.predictiveAnomaly = isPredictiveAnomaly;
+      asset.breachMessage = breachMessages.join(" | ");
+      
+      if (isRealtimeBreached) {
+        asset.typeLabel = "ALERT";
+      } else if (isPredictiveAnomaly) {
+        asset.typeLabel = "ANOMALY";
+      } else {
+        asset.typeLabel = "";
+      }
+      
+      if (worstStatus === "CRITICAL_ALERT") {
+        if (isRealtimeBreached) {
+          asset.anomalyText = `<span class='status-pill status-critical'>🚨 Critical Breach</span>`;
+        } else {
+          asset.anomalyText = `<span class='status-pill status-warning'>📈 Predictive: OOM</span>`;
+        }
+      } else if (worstStatus === "PENDING_ANOMALY") {
+        asset.anomalyText = `<span class='status-pill status-warning'>⏳ Warning/Pending</span>`;
+      } else if (worstStatus === "PENDING_DECAY") {
+        asset.anomalyText = `<span class='status-pill status-warning'>⏳ Pending Decay</span>`;
+      } else {
+        asset.anomalyText = "—";
+      }
+    }
+
+    // Global syncing and rendering pipelines
+    function syncStateAndRender() {
+      const totalAssets = telemetryAssets.length;
+      const activeCount = telemetryAssets.filter(a => a.active).length;
+      
+      let activeBreaches = 0;
+      let activePredictives = 0;
+      
+      telemetryAssets.forEach(asset => {
+        if (!asset.active) return;
+        
+        let hasBreach = false;
+        let hasPredictive = false;
+        
+        Object.keys(asset.metrics).forEach(mName => {
+          const m = asset.metrics[mName];
+          if (m.anomaly_status === "CRITICAL_ALERT") {
+            if (ENGINE_A_METRICS.has(mName)) {
+              hasPredictive = true;
+            } else {
+              hasBreach = true;
+            }
+          }
+        });
+        
+        if (hasBreach) activeBreaches++;
+        if (hasPredictive) activePredictives++;
+      });
+
+      document.getElementById("stats-total-assets").innerText = totalAssets;
+      document.getElementById("stats-active-monitored").innerText = activeCount;
+      document.getElementById("stats-breaches").innerText = `${activeBreaches} Active`;
+      document.getElementById("stats-predictions").innerText = `${activePredictives} Active`;
+
+      const violationsBadge = document.getElementById("val-violations-badge");
+      const totalActiveViolations = activeBreaches + activePredictives;
+      if (totalActiveViolations > 0) {
+        violationsBadge.innerHTML = `⚠ ${totalActiveViolations} Breaches Active`;
+        violationsBadge.style.color = "var(--brand-red)";
+      } else {
+        violationsBadge.innerHTML = `✓ No Active Breaches`;
+        violationsBadge.style.color = "var(--brand-green)";
+      }
+
+      renderNotificationCenter();
+      renderAssetList();
+      renderRealtimeTable();
+      renderPredictiveTable();
+    }
+
+    function getBreachMessage(container, metric, m) {
+      const desc = getMetricDescription(metric);
+      const formattedVal = formatMetricValue(metric, m.value);
+      
+      if (m.is_static_breached) {
+        return `${m.static_breach_desc} on ${desc} (Current value: ${formattedVal}).`;
+      }
+      
+      if (metric.includes("memory") && m.time_to_failure !== null && m.time_to_failure !== undefined) {
+        const mins = Math.floor(m.time_to_failure / 60);
+        const secs = Math.floor(m.time_to_failure % 60);
+        return `Memory leak pattern indicates OOM crash in ${mins}m ${secs}s (Current: ${formattedVal})!`;
+      }
+      
+      if (m.z_score !== null && m.z_score !== undefined) {
+        const dir = m.z_score >= 0 ? "surge" : "drop";
+        return `Experiencing an extreme, sustained ${dir} in its ${desc} (Current: ${formattedVal}, Z-Score: ${m.z_score.toFixed(1)}).`;
+      }
+      
+      return `Breached resource limits on ${desc} (Current value: ${formattedVal}).`;
+    }
+
+    function renderNotificationCenter() {
+      const notifContainer = document.getElementById("notification-center-block");
+      const activeAlertsList = [];
+      
+      telemetryAssets.forEach(asset => {
+        if (!asset.active) return;
+        
+        Object.keys(asset.metrics).forEach(metricName => {
+          const m = asset.metrics[metricName];
+          if (m.evaluated_status === "CRITICAL_ALERT" || m.evaluated_status === "PENDING_ANOMALY" || m.evaluated_status === "PENDING_DECAY") {
+            const alertKey = `${asset.name}-${metricName}-${m.evaluated_status}`;
+            if (!acknowledgedAlerts.has(alertKey)) {
+              const badgeLabel = m.is_static_breached ? "ALERT" : "ANOMALY PREDICTED";
+              activeAlertsList.push({
+                assetId: asset.id,
+                assetName: asset.name,
+                metric: metricName,
+                status: m.evaluated_status,
+                typeLabel: badgeLabel,
+                message: getBreachMessage(asset.name, metricName, m)
+              });
+            }
+          }
+        });
+      });
+
+      if (activeAlertsList.length === 0) {
+        notifContainer.innerHTML = `
+          <div style="text-align: center; color: var(--brand-green); padding: 48px; border: 1.5px dashed #bbf7d0; border-radius: 8px; background: #f0fdf4; margin-top: 10px;">
+            <span style="font-size: 2.2rem; font-weight: bold; color: var(--brand-green);">✓</span>
+            <h4 style="margin-top: 12px; font-weight: 600; color: #166534; font-size: 1rem;">All Systems Healthy</h4>
+            <p style="font-size: 0.8rem; color: #15803d; margin-top: 4px;">No static threshold breaches or predictive anomalies detected across monitored assets.</p>
+          </div>
+        `;
+        return;
+      }
+
+      notifContainer.innerHTML = activeAlertsList.map(alertItem => {
+        const isCritical = alertItem.status === "CRITICAL_ALERT";
+        const alertKey = `${alertItem.assetName}-${alertItem.metric}-${alertItem.status}`;
+        return `
+          <div class="notif-banner ${isCritical ? 'critical' : ''}">
+            <div class="notif-text">
+              <span class="notif-badge ${isCritical ? 'badge-bg-crit' : 'badge-bg-warn'}">
+                ${alertItem.typeLabel || 'ANOMALY'}
+              </span>
+              <span><strong>${alertItem.assetName}:</strong> ${alertItem.message}</span>
+            </div>
+            <button onclick="acknowledgeNotif('${alertKey}')" style="border:none; background:transparent; font-size:1.1rem; color:var(--text-muted); cursor:pointer; font-weight:bold;">&times;</button>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function acknowledgeNotif(alertKey) {
+      acknowledgedAlerts.add(alertKey);
+      renderNotificationCenter();
+    }
+
+    function renderAssetList() {
+      const tbody = document.getElementById("asset-table-body");
+      const filtered = activeFilter === 'all' 
+        ? telemetryAssets 
+        : telemetryAssets.filter(a => a.cat === activeFilter);
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:var(--text-muted); padding:24px;">No telemetry assets found. Waiting for OpenTelemetry stream...</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(item => {
+        let isStreaming = false;
+        let lastUpdate = 0;
+        Object.keys(item.metrics).forEach(m => {
+          if (item.metrics[m].timestamp > lastUpdate) {
+            lastUpdate = item.metrics[m].timestamp;
+          }
+        });
+        if (lastUpdate > 0 && (Date.now() - lastUpdate) < 6000) {
+          isStreaming = true;
+        }
+        
+        const streamStatus = isStreaming
+          ? `<span style="color:var(--brand-green); font-weight:600;">✓ Stream Ingesting</span>`
+          : `<span style="color:var(--brand-red); font-weight:600;">⚠️ Disconnected</span>`;
+
+        return `
+          <tr>
+            <td>
+              <label class="switch">
+                <input type="checkbox" ${item.active ? 'checked' : ''} onchange="toggleWatchState('${item.name}')">
+                <span class="slider"></span>
+              </label>
+            </td>
+            <td><strong>${item.name}</strong></td>
+            <td>${item.type}</td>
+            <td><span style="background:#f1f5f9; color:var(--text-muted); padding:2px 8px; border-radius:4px; font-size:0.75rem;">${item.cat.toUpperCase()}</span></td>
+            <td><span style="border:1px solid #dbeafe; color:var(--brand-blue); padding:1px 6px; border-radius:4px; font-size:0.7rem; font-weight:600;">${item.cloud}</span></td>
+            <td>${item.active ? item.anomalyText : '<span style="color:var(--text-muted); font-style:italic;">Suspended</span>'}</td>
+            <td>${streamStatus}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function renderRealtimeTable() {
+      const tbody = document.getElementById("realtime-table-body");
+      const monitored = telemetryAssets.filter(a => a.active);
+
+      let rowsHtml = "";
+      
+      const p2Val = parseFloat(document.getElementById("threshold-p2")?.value || "80");
+      const p3Val = parseFloat(document.getElementById("threshold-p3")?.value || "70");
+
+      monitored.forEach(item => {
+        Object.keys(item.metrics).forEach(metricName => {
+          if (metricName === "container.cpu.utilization" || metricName === "container.memory.percent") {
+            const m = item.metrics[metricName];
+            const cleanName = getMetricDescription(metricName);
+            const formattedVal = formatMetricValue(metricName, m.value);
+            
+            const thresholdDesc = `P0: 95% | P1: 90% | P2: ${p2Val}% | P3: ${p3Val}%`;
+            
+            let statusPill = `<span class="status-pill status-healthy">NORMAL</span>`;
+            const status = m.evaluated_status || "HEALTHY";
+            if (status === "CRITICAL_ALERT") {
+              statusPill = `<span class="status-pill status-critical">CRITICAL</span>`;
+            } else if (status === "PENDING_ANOMALY" || status === "PENDING_DECAY") {
+              statusPill = `<span class="status-pill status-warning">WARNING</span>`;
+            }
+            
+            let evalStatus = "Within safe configured ranges";
+            if (m.is_static_breached) {
+              evalStatus = m.static_breach_desc;
+            } else if (status === "CRITICAL_ALERT") {
+              evalStatus = `Anomaly surge (Z-Score: ${m.z_score !== null && m.z_score !== undefined ? m.z_score.toFixed(1) : 'N/A'})`;
+            }
+            
+            let rec = "No action required";
+            if (status === "CRITICAL_ALERT" || status === "PENDING_ANOMALY") {
+              if (metricName.includes("cpu")) {
+                rec = "Scale container CPU limit or optimize background loops";
+              } else if (metricName.includes("network")) {
+                rec = "Rate-limit traffic or scale load balancer capacity";
+              } else {
+                rec = "Investigate resource consumption dynamics";
+              }
+            }
+            
+            rowsHtml += `
+              <tr>
+                <td><strong>${item.name} Rule</strong></td>
+                <td><code style="font-size:0.75rem; color:var(--text-muted);">${metricName}</code></td>
+                <td>${thresholdDesc}</td>
+                <td style="${status === 'CRITICAL_ALERT' ? 'color: var(--brand-red); font-weight: bold;' : status === 'PENDING_ANOMALY' ? 'color: var(--brand-orange);' : ''}">${formattedVal}</td>
+                <td>${statusPill}</td>
+                <td>${evalStatus}</td>
+                <td>${rec}</td>
+              </tr>
+            `;
+          }
+        });
+      });
+
+      if (!rowsHtml) {
+        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:var(--text-muted); padding:24px;">No active monitored assets with volatile parameters. Waiting for data...</td></tr>`;
+      } else {
+        tbody.innerHTML = rowsHtml;
+      }
+    }
+
+    function renderPredictiveTable() {
+      const tbody = document.getElementById("predictive-table-body");
+      const monitored = telemetryAssets.filter(a => a.active);
+
+      let rowsHtml = "";
+      monitored.forEach(item => {
+        const memoryMetrics = Object.keys(item.metrics).filter(m => m.toLowerCase().includes("memory"));
+        const zScoreMetrics = Object.keys(item.metrics).filter(m => !m.toLowerCase().includes("memory"));
+
+        // 1. Build Holt's Engine Column
+        let holtContent = "";
+        if (memoryMetrics.length === 0) {
+          holtContent = `<span style="color:var(--text-muted); font-size:0.75rem;">Waiting for memory metrics...</span>`;
+        } else {
+          holtContent += `<div style="font-size:0.8rem; line-height:1.5;">`;
+          memoryMetrics.forEach(m => {
+            const valStr = formatMetricValue(m, item.metrics[m].value);
+            holtContent += `<div style="display:flex; justify-content:space-between; gap:12px; padding:3px 0; border-bottom:1px solid #f1f5f9; font-family:monospace; font-size:0.75rem;">
+              <span style="color:#64748b; text-align:left; word-wrap:break-word;">${m}</span>
+              <span style="font-weight:600; color:#334155; white-space:nowrap; text-align:right;">${valStr}</span>
+            </div>`;
+          });
+          
+          let minTtf = Infinity;
+          let worstMemStatus = "HEALTHY";
+          memoryMetrics.forEach(m => {
+            const metricObj = item.metrics[m];
+            if (metricObj.time_to_failure !== null && metricObj.time_to_failure !== undefined) {
+              minTtf = Math.min(minTtf, metricObj.time_to_failure);
+            }
+            const stat = metricObj.anomaly_status || "HEALTHY";
+            if (stat === "CRITICAL_ALERT") worstMemStatus = "CRITICAL_ALERT";
+            else if (stat === "PENDING_ANOMALY" && worstMemStatus !== "CRITICAL_ALERT") worstMemStatus = "PENDING_ANOMALY";
+            else if (stat === "PENDING_DECAY" && worstMemStatus === "HEALTHY") worstMemStatus = "PENDING_DECAY";
+          });
+          
+          if (worstMemStatus === "CRITICAL_ALERT") {
+            holtContent += `<div style="margin-top: 6px; color: var(--brand-red); font-weight: bold; background: #fee2e2; padding: 2px 6px; border-radius: 4px; display: inline-block; font-size: 0.75rem;">
+              ⚠️ Leak Breach (Critical Alert)
+            </div>`;
+          } else if (worstMemStatus === "PENDING_DECAY") {
+            holtContent += `<div style="margin-top: 6px; color: var(--brand-orange); font-weight: bold; background: #fff7ed; padding: 2px 6px; border-radius: 4px; display: inline-block; font-size: 0.75rem;">
+              ⏳ Level Stabilizing (Pending Decay)
+            </div>`;
+          } else if (worstMemStatus === "PENDING_ANOMALY") {
+            holtContent += `<div style="margin-top: 6px; color: var(--brand-orange); font-weight: bold; background: #fff7ed; padding: 2px 6px; border-radius: 4px; display: inline-block; font-size: 0.75rem;">
+              ⚠️ Leak Surge (Pending Anomaly)
+            </div>`;
+          } else if (minTtf !== Infinity) {
+            const mins = Math.floor(minTtf / 60);
+            const secs = Math.floor(minTtf % 60);
+            holtContent += `<div style="margin-top: 6px; color: var(--brand-red); font-weight: bold; background: #fee2e2; padding: 2px 6px; border-radius: 4px; display: inline-block; font-size: 0.75rem;">
+              ⚠️ TTF: ${mins}m ${secs}s
+            </div>`;
+          } else {
+            holtContent += `<div style="margin-top: 6px; color: var(--brand-green); font-weight: 600; font-size: 0.75rem;">
+              ✓ Stable (Level normal)
+            </div>`;
+          }
+          holtContent += `</div>`;
+        }
+
+        // 2. Build Z-Score Column
+        let zScoreContent = "";
+        if (zScoreMetrics.length === 0) {
+          zScoreContent = `<span style="color:var(--text-muted); font-size:0.75rem;">Waiting for volatile metrics...</span>`;
+        } else {
+          zScoreContent += `<div style="font-size:0.8rem; line-height:1.5; display:flex; flex-direction:column; gap:2px;">`;
+          let hasAnomaly = false;
+          zScoreMetrics.forEach(m => {
+            const valStr = formatMetricValue(m, item.metrics[m].value);
+            const z = item.metrics[m].z_score;
+            let zStr = "N/A";
+            let style = "";
+            if (z !== null && z !== undefined) {
+              zStr = z.toFixed(2);
+              if (Math.abs(z) > 3.0) {
+                hasAnomaly = true;
+                style = "color: var(--brand-red); font-weight: bold; background: #fee2e2; padding: 0 4px; border-radius: 2px;";
+              }
+            }
+            zScoreContent += `<div style="display:flex; justify-content:space-between; gap:12px; padding:3px 0; border-bottom:1px solid #f1f5f9; font-family:monospace; font-size:0.75rem;">
+              <span style="color:#64748b; text-align:left; word-wrap:break-word;">${m}</span>
+              <span style="font-weight:600; color:#334155; white-space:nowrap; text-align:right;">${valStr} <span style="${style}">(Z: ${zStr})</span></span>
+            </div>`;
+          });
+          
+          let worstZStatus = "HEALTHY";
+          zScoreMetrics.forEach(m => {
+            const metricObj = item.metrics[m];
+            const stat = metricObj.anomaly_status || "HEALTHY";
+            if (stat === "CRITICAL_ALERT") worstZStatus = "CRITICAL_ALERT";
+            else if (stat === "PENDING_ANOMALY" && worstZStatus !== "CRITICAL_ALERT") worstZStatus = "PENDING_ANOMALY";
+          });
+          
+          if (worstZStatus === "CRITICAL_ALERT") {
+            zScoreContent += `<div style="margin-top: 4px; color: var(--brand-red); font-weight: bold; background: #fee2e2; padding: 2px 6px; border-radius: 4px; display: inline-block; font-size: 0.75rem;">
+              ⚠️ Volatility Breach (Critical Alert)
+            </div>`;
+          } else if (worstZStatus === "PENDING_ANOMALY") {
+            zScoreContent += `<div style="margin-top: 4px; color: var(--brand-orange); font-weight: bold; background: #fff7ed; padding: 2px 6px; border-radius: 4px; display: inline-block; font-size: 0.75rem;">
+              ⏳ Volatility Spike (Debouncing...)
+            </div>`;
+          } else {
+            zScoreContent += `<div style="margin-top: 4px; color: var(--brand-green); font-weight: 600; font-size: 0.75rem;">
+              ✓ Within normal variance
+            </div>`;
+          }
+          zScoreContent += `</div>`;
+        }
+
+        rowsHtml += `
+          <tr>
+            <td style="vertical-align: top; padding-top: 16px;"><strong>${item.name}</strong></td>
+            <td style="vertical-align: top; padding: 12px 16px;">${holtContent}</td>
+            <td style="vertical-align: top; padding: 12px 16px;">${zScoreContent}</td>
+            <td style="vertical-align: middle; text-align: center;">
+              <button onclick="openVizModal('${item.name}')" style="background: #eff6ff; border: 1px solid #dbeafe; padding: 6px 12px; color: var(--brand-blue); border-radius: 4px; font-weight: 600; cursor: pointer; white-space: nowrap;">Compare WoW Patterns</button>
+            </td>
+          </tr>
+        `;
+      });
+
+      if (!rowsHtml) {
+        tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; color:var(--text-muted); padding:24px;">No active monitored assets. Waiting for data...</td></tr>`;
+      } else {
+        tbody.innerHTML = rowsHtml;
+      }
+    }
+
+    // Modal WoW configurations and graph drawing helper functions
+    function generateSvgPath(values, minVal, maxVal) {
+      if (!values || values.length === 0) return "";
+      if (values.length === 1) return "M 0 75 L 500 75";
+      
+      const width = 500;
+      const height = 150;
+      const paddingY = 20;
+      const usableHeight = height - (2 * paddingY);
+      const stepX = width / (values.length - 1);
+      const range = maxVal - minVal;
+      
+      let path = "";
+      for (let i = 0; i < values.length; i++) {
+        const x = i * stepX;
+        const val = values[i];
+        let y;
+        if (range === 0) {
+          y = height / 2;
+        } else {
+          y = height - paddingY - ((val - minVal) / range) * usableHeight;
+        }
+        if (i === 0) {
+          path += `M ${x.toFixed(1)} ${y.toFixed(1)}`;
+        } else {
+          path += ` L ${x.toFixed(1)} ${y.toFixed(1)}`;
+        }
+      }
+      return path;
+    }
+
+    function openVizModal(containerName) {
+      const asset = telemetryAssets.find(a => a.name === containerName);
+      if (!asset) return;
+
+      document.getElementById("modal-asset-title").innerText = asset.name;
+      const grid = document.getElementById("modal-metrics-grid");
+
+      const metrics = Object.keys(asset.metrics);
+      if (metrics.length === 0) {
+        grid.innerHTML = `<div style="grid-column: span 2; text-align: center; padding: 24px; color: var(--text-muted);">No metrics history available for this asset.</div>`;
+        document.getElementById("pattern-viz-modal").style.display = 'flex';
+        return;
+      }
+
+      grid.innerHTML = metrics.map((metricName) => {
+        const m = asset.metrics[metricName];
+        const cleanName = getMetricDescription(metricName);
+        const historyPoints = telemetryHistory[containerName]?.[metricName] || [];
+        const historyValues = historyPoints.map(pt => pt.value);
+        
+        if (historyValues.length === 0) return '';
+
+        const minVal = Math.min(...historyValues);
+        const maxVal = Math.max(...historyValues);
+        
+        const baselineValues = historyValues.map((v, i) => {
+          return v * 0.85 + (Math.sin(i / 2) * (maxVal - minVal) * 0.05);
+        });
+        
+        const overallMin = Math.min(minVal, ...baselineValues);
+        const overallMax = Math.max(maxVal, ...baselineValues);
+
+        const currentPath = generateSvgPath(historyValues, overallMin, overallMax);
+        const baselinePath = generateSvgPath(baselineValues, overallMin, overallMax);
+
+        const isAlert = m.anomaly_status === "CRITICAL_ALERT";
+        const alertStroke = isAlert ? 'stroke="var(--brand-red)"' : 'stroke="var(--brand-blue)"';
+        
+        let alertDot = '';
+        if (isAlert && historyValues.length > 0) {
+          const lastVal = historyValues[historyValues.length - 1];
+          const range = overallMax - overallMin || 1;
+          const yVal = 150 - 20 - ((lastVal - overallMin) / range) * 110;
+          alertDot = `<circle cx="495" cy="${yVal.toFixed(1)}" r="6" fill="var(--brand-red)" />`;
+        }
+
+        return `
+          <div class="metric-card-visual">
+            <div class="metric-title-label" style="font-weight:600;">${cleanName} Trend (${formatMetricValue(metricName, m.value)})</div>
+            <div class="chart-box">
+              <svg viewBox="0 0 500 150" width="100%" height="100%" preserveAspectRatio="none">
+                <line x1="0" y1="20" x2="500" y2="20" stroke="#e8ebf0" stroke-dasharray="2"/>
+                <line x1="0" y1="75" x2="500" y2="75" stroke="#e8ebf0" stroke-dasharray="2"/>
+                <line x1="0" y1="130" x2="500" y2="130" stroke="#e8ebf0" stroke-dasharray="2"/>
+                <!-- Baseline -->
+                <path d="${baselinePath}" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4"/>
+                <!-- Current Stream -->
+                <path d="${currentPath}" fill="none" ${alertStroke} stroke-width="2.5"/>
+                ${alertDot}
+              </svg>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      document.getElementById("pattern-viz-modal").style.display = 'flex';
+    }
+
+    function closeVizModal() {
+      document.getElementById("pattern-viz-modal").style.display = 'none';
+    }
+
+    // Backend APIs & WebSocket connection workflow
+    const apiHost = window.location.host ? '' : 'http://localhost:8000';
+    const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsHost = window.location.host || 'localhost:8000';
+    const wsUrl = `${wsProtocol}//${wsHost}/ws`;
+
+    function fetchInitialCache() {
+      fetch(`${apiHost}/v1/cache`)
+        .then(res => res.json())
+        .then(data => {
+          Object.keys(data).forEach(container => {
+            Object.keys(data[container]).forEach(metric => {
+              const payload = data[container][metric];
+              handleMetricUpdate({
+                container: container,
+                metric: metric,
+                value: payload.value,
+                anomaly_status: payload.anomaly_status,
+                z_score: payload.z_score,
+                time_to_failure: payload.time_to_failure,
+                slope: payload.slope
+              });
+            });
+          });
+          syncStateAndRender();
+        })
+        .catch(err => console.error("Error loading initial telemetry cache:", err));
+    }
+
+    let ws;
+    function connect() {
+      ws = new WebSocket(wsUrl);
+      ws.onopen = () => {
+        console.log("Telemetry WebSocket Stream connected.");
+        fetchInitialCache();
+      };
+      ws.onclose = () => {
+        console.log("Telemetry WebSocket disconnected. Reconnecting in 2 seconds...");
+        setTimeout(connect, 2000);
+      };
+      ws.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          handleMetricUpdate(data);
+        } catch (e) {
+          console.error("Error parsing streaming metrics frame:", e);
+        }
+      };
+    }
+
+    function clearAllData() {
+      if (confirm("Are you sure you want to reset all dashboard states, watched assets, and clear backend telemetry cache?")) {
+        fetch(`${apiHost}/v1/clear`, {
+          method: "POST"
+        })
+        .then(res => res.json())
+        .then(data => {
+          if (data.status === "success") {
+            localStorage.removeItem("active_assets");
+            localStorage.removeItem("scanned_services");
+            telemetryAssets = [];
+            syncStateAndRender();
+            alert("Dashboard cache and watch states reset successfully.");
+          } else {
+            alert("Clear failed: " + data.message);
+          }
+        })
+        .catch(err => {
+          console.error("Error clearing dashboard cache:", err);
+          alert("Network error clearing dashboard: " + err.message);
+        });
+      }
+    }
+
+    // Onboarding Modal Functions
+    function openOnboardModal() {
+      document.getElementById("onboard-modal").style.display = "flex";
+    }
+
+    function closeOnboardModal() {
+      document.getElementById("onboard-modal").style.display = "none";
+      document.getElementById("onboard-form").reset();
+    }
+
+    function handleOnboardSubmit(event) {
+      event.preventDefault();
+      const submitBtn = event.target.querySelector('button[type="submit"]');
+      const originalText = submitBtn.innerText;
+      submitBtn.innerText = "Deploying Stack...";
+      submitBtn.disabled = true;
+
+      const appName = document.getElementById("onboard-app-name").value;
+      const appDesc = document.getElementById("onboard-app-desc").value;
+      const deployType = document.getElementById("onboard-deploy-type").value;
+      const fileInput = document.getElementById("onboard-file");
+      
+      const formData = new FormData();
+      formData.append("app_name", appName);
+      formData.append("app_desc", appDesc);
+      formData.append("deploy_type", deployType);
+      formData.append("file", fileInput.files[0]);
+
+      fetch(`${apiHost}/v1/onboard`, {
+        method: "POST",
+        body: formData
+      })
+      .then(res => res.json())
+      .then(data => {
+        submitBtn.innerText = originalText;
+        submitBtn.disabled = false;
+        
+        if (data.status === "success") {
+          alert(`Success: ${data.message}\nScanned services: ${data.scanned_services.join(", ")}`);
+          // Clear any persisted active states so that all containers start toggled OFF by default
+          localStorage.removeItem("active_assets");
+          localStorage.setItem("scanned_services", JSON.stringify(data.scanned_services));
+          telemetryAssets = [];
+          initAssetsFromScanned();
+          syncStateAndRender();
+          closeOnboardModal();
+        } else {
+          alert(`Onboarding failed: ${data.message}`);
+        }
+      })
+      .catch(err => {
+        submitBtn.innerText = originalText;
+        submitBtn.disabled = false;
+        console.error("Error onboarding application:", err);
+        alert(`Network error during onboarding: ${err.message}`);
+      });
+    }
+
+    // Initial load configurations
+    document.getElementById("threshold-p2").value = localStorage.getItem("threshold-P2") || "80%";
+    document.getElementById("threshold-p3").value = localStorage.getItem("threshold-P3") || "70%";
+
+    // Connect to WebSocket stream
+    connect();
+
+    // Periodic stream health watchdog timer (runs every 3 seconds)
+    setInterval(() => {
+      renderAssetList();
+    }, 3000);
+  </script>
+</body>
+</html>

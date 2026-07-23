@@ -1,14 +1,133 @@
+networks:
+  k6net:
+    driver: bridge
 services:
-  otel-collector:
-    image: otel/opentelemetry-collector-contrib:latest
-    container_name: otel-collector
-    user: "0:0" # Run as root user to access host's docker.sock socket file
-    command: ["--config=/etc/otelcol/config.yaml"]
-    volumes:
-      - ./otel-collector-config.yaml:/etc/otelcol/config.yaml:ro
-      - /var/run/docker.sock:/var/run/docker.sock:ro
+  backend:
+    build:
+      context: ./Services
+    container_name: k6-backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+      prometheus:
+        condition: service_started
+      runner:
+        condition: service_started
+    environment:
+    - BACKEND_PORT=8081
+    - TZ=Asia/Kolkata
+    - RESULTS_DIR=/app/results
+    - DB_HOST=postgres
+    - DB_PORT=5432
+    - DB_NAME=loadtest
+    - DB_USER=postgres
+    - DB_PASSWORD=postgres
+    - TEMPORAL_SERVICE_ADDRESS=host.docker.internal:7233
+    - PROMETHEUS_HEALTH_URL=http://prometheus:9090/-/healthy
+    - PROMETHEUS_URL=http://prometheus:9090
+    - RUNNER_HEALTH_ADDR=runner:8080
+    - RUNNER_URL=http://runner:8080/run-test
+    networks:
+    - k6net
     ports:
-      - "4317:4317" # OTLP gRPC
-      - "4318:4318" # OTLP HTTP
+    - 8081:8081
+    volumes:
+    - ./Services/results:/app/results
+  grafana:
+    container_name: grafana
+    depends_on:
+    - prometheus
+    environment:
+    - GF_SECURITY_ADMIN_USER=admin
+    - GF_SECURITY_ADMIN_PASSWORD=admin
+    - GF_USERS_ALLOW_SIGN_UP=false
+    image: grafana/grafana:latest
+    networks:
+    - k6net
+    ports:
+    - 3000:3000
+    volumes:
+    - grafana-data:/var/lib/grafana
+    - ./monitoring/grafana/provisioning/datasources/datasource.yml:/etc/grafana/provisioning/datasources/datasource.yml:ro
+    - ./monitoring/grafana/provisioning/dashboards/dashboard.yml:/etc/grafana/provisioning/dashboards/dashboard.yml:ro
+    - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards/json:ro
+  otel-collector:
+    command:
+    - --config=/etc/otelcol/config.yaml
+    container_name: otel-collector
     extra_hosts:
-      - "host.docker.internal:host-gateway"
+    - host.docker.internal:host-gateway
+    image: otel/opentelemetry-collector-contrib:latest
+    networks:
+    - k6net
+    ports:
+    - 4317:4317
+    - 4318:4318
+    user: 0:0
+    volumes:
+    - ./otel-collector-config.yaml:/etc/otelcol/config.yaml:ro
+    - /var/run/docker.sock:/var/run/docker.sock:ro
+  postgres:
+    command:
+    - postgres
+    - -c
+    - timezone=Asia/Kolkata
+    - -c
+    - log_timezone=Asia/Kolkata
+    container_name: postgres
+    environment:
+      POSTGRES_DB: loadtest
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_USER: postgres
+      TIMESCALEDB_TELEMETRY: 'off'
+      TZ: Asia/Kolkata
+    healthcheck:
+      interval: 5s
+      retries: 10
+      start_period: 10s
+      test:
+      - CMD-SHELL
+      - pg_isready -U postgres
+      timeout: 5s
+    image: timescale/timescaledb:latest-pg15
+    networks:
+    - k6net
+    ports:
+    - 5432:5432
+    restart: unless-stopped
+    volumes:
+    - postgres-data:/var/lib/postgresql
+  prometheus:
+    command:
+    - --config.file=/etc/prometheus/prometheus.yml
+    - --storage.tsdb.path=/prometheus
+    - --web.enable-lifecycle
+    - --web.enable-remote-write-receiver
+    container_name: prometheus
+    image: prom/prometheus:latest
+    networks:
+    - k6net
+    ports:
+    - 9090:9090
+    volumes:
+    - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    - prometheus-data:/prometheus
+  runner:
+    build:
+      context: ./runner
+    container_name: k6-runner
+    depends_on:
+    - prometheus
+    environment:
+    - TZ=Asia/Kolkata
+    - RESULTS_DIR=/app/results
+    networks:
+    - k6net
+    ports:
+    - 8080:8080
+    volumes:
+    - ./Services/results:/app/results
+volumes:
+  grafana-data: null
+  postgres-data: null
+  prometheus-data: null

@@ -1,0 +1,72 @@
+[run_1783840855072930215] [stdout] [STDOUT]
+[run_1783840855072930215] [stdout] [STDOUT]          /\      Grafana   /‾‾/
+[run_1783840855072930215] [stdout] [STDOUT]     /\  /  \     |\  __   /  /
+[run_1783840855072930215] [stdout] [STDOUT]    /  \/    \    | |/ /  /   ‾‾\
+[run_1783840855072930215] [stdout] [STDOUT]   /          \   |   (  |  (‾)  |
+[run_1783840855072930215] [stdout] [STDOUT]  / __________ \  |_|\_\  \_____/
+[run_1783840855072930215] [stdout] [STDOUT]
+[run_1783840855072930215] [stdout] [STDOUT]
+[run_1783840855072930215] [stdout] [STDOUT]      execution: local
+[run_1783840855072930215] [stdout] [STDOUT]         script: -
+[run_1783840855072930215] [stdout] [STDOUT]         output: Prometheus remote write (http://prometheus:9090/api/v1/write)
+[run_1783840855072930215] [stdout] [STDOUT]
+[run_1783840855072930215] [stdout] [STDOUT]      scenarios: (100.00%) 1 scenario, 8999 max VUs, 7m10s max duration (incl. graceful stop):
+[run_1783840855072930215] [stdout] [STDOUT]               * default: 8999 looping VUs for 6m40s (gracefulStop: 30s)
+[run_1783840855072930215] [stdout] [STDOUT]
+[run_1783840855072930215] [stdout] [STDOUT]
+[run_1783840855072930215] [stdout] [STDOUT] running (0m00.7s), 8999/8999 VUs, 0 complete and 0 interrupted iterations
+[run_1783840855072930215] [stdout] [STDOUT] default   [   0% ] 8999 VUs  0m00.7s/6m40s
+[run_1783840855072930215] [stdout] [STDOUT]
+[run_1783840855072930215] [stdout] [STDOUT] running (0m01.7s), 8999/8999 VUs, 0 complete and 0 interrupted iterations
+[run_1783840855072930215] [stdout] [STDOUT] default   [   0% ] 8999 VUs  0m01.7s/6m40s
+[run_1783840855072930215] [stdout] [STDOUT]
+[run_1783840855072930215] [stdout] [STDOUT] running (0m02.7s), 8999/8999 VUs, 0 complete and 0 interrupted iterations
+[run_1783840855072930215] [stdout] [STDOUT] default   [   1% ] 8999 VUs  0m02.7s/6m40s
+[run_1783840855072930215] [stdout] [STDOUT]
+[run_1783840855072930215] [stdout] [STDOUT] running (0m03.7s), 8999/8999 VUs, 0 complete and 0 interrupted iterations
+[run_1783840855072930215] [stdout] [STDOUT] default   [   1% ] 8999 VUs  0m03.7s/6m40s
+[run_1783840855072930215] [stdout] [STDOUT]
+[run_1783840855072930215] [stdout] [STDOUT] running (0m04.7s), 8999/8999 VUs, 0 complete and 0 interrupted iterations
+[run_1783840855072930215] [stdout] [STDOUT] default   [   1% ] 8999 VUs  0m04.7s/6m40s
+[run_1783840855072930215] [stdout] [STDOUT]
+[run_1783840855072930215] [stdout] [STDOUT] running (0m05.8s), 8999/8999 VUs, 0 complete and 0 interrupted iterations
+[run_1783840855072930215] [stdout] [STDOUT] default   [   1% ] 8999 VUs  0m05.8s/6m40s
+[run_1783840855072930215] [stdout] [STDOUT]
+[run_1783840855072930215] [stdout] [STDOUT] running (0m06.8s), 8999/8999 VUs, 0 complete and 0 interrupted iterations
+[run_1783840855072930215] [stdout] [STDOUT] default   [   2% ] 8999 VUs  0m06.8s/6m40s
+[run_1783840855072930215] [stdout] [STDOUT]
+[run_1783840855072930215] [stdout] [STDOUT] running (0m07.7s), 8999/8999 VUs, 0 complete and 0 interrupted iterations
+[run_1783840855072930215] [stdout] [STDOUT] default   [   2% ] 8999 VUs  0m07.7s/6m40s
+[run_1783840855072930215] [stdout] [STDOUT]
+[run_1783840855072930215] [stdout] [STDOUT] running (0m08.8s), 8999/8999 VUs, 0 complete and 0 interrupted iterations
+[run_1783840855072930215] [stdout] [STDOUT] default   [   2% ] 8999 VUs  0m08.8s/6m40s
+[run_1783840855072930215] [stdout] [STDOUT]
+[run_1783840855072930215] [stdout] [STDOUT] running (0m09.8s), 8999/8999 VUs, 0 complete and 0 interrupted iterations
+[run_1783840855072930215] [stdout] [STDOUT] default   [   2% ] 8999 VUs  0m09.8s/6m40s
+[run_1783840855072930215] [stderr] [STDERR] time="2026-07-12T12:51:05+05:30" level=warning msg="Request Failed" error="Get \"https://quickpizza.grafana.com/\": lookup quickpizza.grafana.com on 127.0.0.11:53: server misbehaving"
+[run_1783840855072930215] [stderr] [STDERR] time="2026-07-12T12:51:05+05:30" level=warning msg="Request Failed" error="Get \"https://quickpizza.grafana.com/\": lookup quickpizza.grafana.com on 127.0.0.11:53: server misbehaving"
+[run_1783840855072930215] [stderr] [STDERR] time="2026-07-12T12:51:05+05:30" level=warning msg="Request Failed" error="Get \"https://quickpizza.grafana.com/\": lookup quickpizza.grafana.com on 127.0.0.11:53: server misbehaving"
+[run_1783840855072930215] [stderr] [STDERR] time="2026-07-12T12:51:05+05:30" level=warning msg="Request Failed" error="Get \"https://quickpizza.grafana.com/\": lookup quickpizza.grafana.com on 127.0.0.11:53: server misbehaving"
+[run_1783840855072930215] [stderr] [STDERR] time="2026-07-12T12:51:05+05:30" level=warning msg="Request Failed" error="Get \"https://quickpizza.grafana.com/\": lookup quickpizza.grafana.com on 127.0.0.11:53: server misbehaving"
+[run_1783840855072930215] [stderr] [STDERR] time="2026-07-12T12:51:05+05:30" level=warning msg="Request Failed" error="Get \"https://quickpizza.grafana.com/\": lookup quickpizza.grafana.com on 127.0.0.11:53: server misbehaving"
+[run_1783840855072930215] [stderr] [STDERR] time="2026-07-12T12:51:05+05:30" level=warning msg="Request Failed" error="Get \"https://quickpizza.grafana.com/\": lookup quickpizza.grafana.com on 127.0.0.11:53: server misbehaving"
+[run_1783840855072930215] [stderr] [STDERR] time="2026-07-12T12:51:05+05:30" level=warning msg="Request Failed" error="Get \"https://quickpizza.grafana.com/\": lookup quickpizza.grafana.com on 127.0.0.11:53: server misbehaving"
+[run_1783840855072930215] [stderr] [STDERR] time="2026-07-12T12:51:05+05:30" level=warning msg="Request Failed" error="Get \"https://quickpizza.grafana.com/\": lookup quickpizza.grafana.com on 127.0.0.11:53: server misbehaving"
+[run_1783840855072930215] [stderr] [STDERR] time="2026-07-12T12:51:05+05:30" level=warning msg="Request Failed" error="Get \"https://quickpizza.grafana.com/\": lookup quickpizza.grafana.com on 127.0.0.11:53: server misbehaving"
+[run_1783840855072930215] [stderr] [STDERR] time="2026-07-12T12:51:05+05:30" level=warning msg="Request Failed" error="Get \"https://quickpizza.grafana.com/\": lookup quickpizza.grafana.com on 127.0.0.11:53: server misbehaving"
+[run_1783840855072930215] [stderr] [STDERR] time="2026-07-12T12:51:05+05:30" level=warning msg="Request Failed" error="Get \"https://quickpizza.grafana.com/\": lookup quickpizza.grafana.com on 127.0.0.11:53: server misbehaving"
+[run_1783840855072930215] [stderr] [STDERR] time="2026-07-12T12:51:05+05:30" level=warning msg="Request Failed" error="Get \"https://quickpizza.grafana.com/\": lookup quickpizza.grafana.com on 127.0.0.11:53: server misbehaving"
+[run_1783840855072930215] [stderr] [STDERR] time="2026-07-12T12:51:05+05:30" level=warning msg="Request Failed" error="Get \"https://quickpizza.grafana.com/\": lookup quickpizza.grafana.com on 127.0.0.11:53: server misbehaving"
+[run_1783840855072930215] [stderr] [STDERR] time="2026-07-12T12:51:05+05:30" level=warning msg="Request Failed" error="Get \"https://quickpizza.grafana.com/\": lookup quickpizza.grafana.com on 127.0.0.11:53: server misbehaving"
+[run_1783840855072930215] [stderr] [STDERR] time="2026-07-12T12:51:05+05:30" level=warning msg="Request Failed" error="Get \"https://quickpizza.grafana.com/\": lookup quickpizza.grafana.com on 127.0.0.11:53: server misbehaving"
+[run_1783840855072930215] [stderr] [STDERR] time="2026-07-12T12:51:05+05:30" level=warning msg="Request Failed" error="Get \"https://quickpizza.grafana.com/\": lookup quickpizza.grafana.com on 127.0.0.11:53: server misbehaving"
+[run_1783840855072930215] [stderr] [STDERR] time="2026-07-12T12:51:05+05:30" level=warning msg="Request Failed" error="Get \"https://quickpizza.grafana.com/\": lookup quickpizza.grafana.com on 127.0.0.11:53: server misbehaving"
+[run_1783840855072930215] [stderr] [STDERR] time="2026-07-12T12:51:05+05:30" level=warning msg="Request Failed" error="Get \"https://quickpizza.grafana.com/\": lookup quickpizza.grafana.com on 127.0.0.11:53: server misbehaving"
+[run_1783840855072930215] [stderr] [STDERR] time="2026-07-12T12:51:05+05:30" level=warning msg="Request Failed" error="Get \"https://quickpizza.grafana.com/\": lookup quickpizza.grafana.com on 127.0.0.11:53: server misbehaving"
+[run_1783840855072930215] [stderr] [STDERR] time="2026-07-12T12:51:05+05:30" level=warning msg="Request Failed" error="Get \"https://quickpizza.grafana.com/\": lookup quickpizza.grafana.com on 127.0.0.11:53: server misbehaving"
+[run_1783840855072930215] [stderr] [STDERR] time="2026-07-12T12:51:05+05:30" level=warning msg="Request Failed" error="Get \"https://quickpizza.grafana.com/\": lookup quickpizza.grafana.com on 127.0.0.11:53: server misbehaving"
+[run_1783840855072930215] [stderr] [STDERR] time="2026-07-12T12:51:05+05:30" level=warning msg="Request Failed" error="Get \"https://quickpizza.grafana.com/\": lookup quickpizza.grafana.com on 127.0.0.11:53: server misbehaving"
+[run_1783840855072930215] [stderr] [STDERR] time="2026-07-12T12:51:05+05:30" level=warning msg="Request Failed" error="Get \"https://quickpizza.grafana.com/\": lookup quickpizza.grafana.com on 127.0.0.11:53: server misbehaving"
+[run_1783840855072930215] [stdout] [STDOUT]
+[run_1783840855072930215] [stdout] [STDOUT] running (0m10.8s), 8999/8999 VUs, 0 complete and 0 interrupted iterations
+[run_1783840855072930215] [stdout] [STDOUT] default   [   3% ] 8999 VUs  0m10.8s/6m40s

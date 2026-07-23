@@ -1,5 +1,5 @@
 import uvicorn
-from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect, UploadFile, File, Form
 import datetime
 from fastapi.responses import HTMLResponse
 import gzip
@@ -12,6 +12,16 @@ from typing import List, Dict, Tuple
 import sqlite3
 
 app = FastAPI(title="Watcher Realtime AIOps Dashboard")
+
+from fastapi.middleware.cors import CORSMiddleware
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 class ConnectionManager:
     def __init__(self):
@@ -992,11 +1002,250 @@ def get_attributes(obj):
 
 @app.get("/", response_class=HTMLResponse)
 async def get_dashboard():
-    return HTML_CONTENT
+    try:
+        with open("watcher_agent_wireframe.html", "r", encoding="utf-8") as f:
+            return HTMLResponse(content=f.read(), status_code=200)
+    except Exception as e:
+        return HTMLResponse(content=f"<h3>Error loading dashboard: {str(e)}</h3>", status_code=500)
+
+def inject_otel_collector_content(content: str, networks: list) -> str:
+    def inject_otel_collector_string(yaml_content: str, nets: list) -> str:
+        lines = yaml_content.splitlines()
+        output = []
+        injected = False
+        
+        networks_section = ""
+        if nets:
+            networks_section = "\n    networks:\n" + "\n".join([f"      - {net}" for net in nets])
+            
+        otel_service = f"""  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest
+    container_name: otel-collector
+    user: "0:0"
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./otel-collector-config.yaml:/etc/otelcol/config.yaml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    ports:
+      - "4317:4317"
+      - "4318:4318"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"{networks_section}"""
+      
+        for line in lines:
+            output.append(line)
+            if line.strip().startswith("services:"):
+                output.append(otel_service)
+                injected = True
+                
+        if not injected:
+            output.append("services:")
+            output.append(otel_service)
+            
+        return "\n".join(output)
+
+    try:
+        import yaml
+        data = yaml.safe_load(content)
+        if not data:
+            data = {}
+        if 'services' not in data:
+            data['services'] = {}
+            
+        otel_service = {
+            'image': 'otel/opentelemetry-collector-contrib:latest',
+            'container_name': 'otel-collector',
+            'user': '0:0',
+            'command': ['--config=/etc/otelcol/config.yaml'],
+            'volumes': [
+                './otel-collector-config.yaml:/etc/otelcol/config.yaml:ro',
+                '/var/run/docker.sock:/var/run/docker.sock:ro'
+            ],
+            'ports': [
+                '4317:4317',
+                '4318:4318'
+            ],
+            'extra_hosts': [
+                'host.docker.internal:host-gateway'
+            ]
+        }
+        
+        if networks:
+            otel_service['networks'] = networks
+            
+        data['services']['otel-collector'] = otel_service
+        return yaml.safe_dump(data, default_flow_style=False)
+    except Exception:
+        return inject_otel_collector_string(content, networks)
+
+@app.post("/v1/onboard")
+async def onboard_application(
+    app_name: str = Form(...),
+    app_desc: str = Form(""),
+    deploy_type: str = Form(...),
+    file: UploadFile = File(...)
+):
+    try:
+        # Clear all global in-memory state so that we start clean
+        metrics_cache.clear()
+        container_history.clear()
+        container_names.clear()
+        metrics_history.clear()
+        memory_limits.clear()
+        alert_counters.clear()
+        pending_decay_counters.clear()
+        extreme_ticks_counters.clear()
+        alert_states.clear()
+        oom_predictions.clear()
+        z_scores_tracker.clear()
+        memory_slopes_tracker.clear()
+        holt_states.clear()
+
+        content_bytes = await file.read()
+        content = content_bytes.decode("utf-8")
+        
+        # Parse and scan services & networks inside the uploaded compose file
+        services = []
+        networks = []
+        try:
+            import yaml
+            parsed = yaml.safe_load(content)
+            if parsed and isinstance(parsed, dict):
+                if "services" in parsed and isinstance(parsed["services"], dict):
+                    for svc_key, svc_val in parsed["services"].items():
+                        if isinstance(svc_val, dict) and "container_name" in svc_val:
+                            services.append(svc_val["container_name"])
+                        else:
+                            services.append(svc_key)
+                if "networks" in parsed and isinstance(parsed["networks"], dict):
+                    networks = list(parsed["networks"].keys())
+        except Exception:
+            lines = content.splitlines()
+            in_services = False
+            in_networks = False
+            current_svc_idx = -1
+            for line in lines:
+                if line.strip().startswith("services:"):
+                    in_services = True
+                    in_networks = False
+                    continue
+                elif line.strip().startswith("networks:"):
+                    in_networks = True
+                    in_services = False
+                    continue
+                
+                if in_services:
+                    if line.startswith("  ") and not line.startswith("    ") and ":" in line:
+                        svc = line.split(":")[0].strip()
+                        if svc:
+                            services.append(svc)
+                            current_svc_idx = len(services) - 1
+                    elif line.startswith("    ") and "container_name:" in line:
+                        parts = line.split("container_name:")
+                        if len(parts) > 1:
+                            cname = parts[1].strip().strip('"').strip("'")
+                            if cname and current_svc_idx >= 0:
+                                services[current_svc_idx] = cname
+                    elif line.strip() and not line.startswith("  "):
+                        in_services = False
+                elif in_networks:
+                    if line.startswith("  ") and not line.startswith("    ") and ":" in line:
+                        net = line.split(":")[0].strip()
+                        if net:
+                            networks.append(net)
+                    elif line.strip() and not line.startswith("  "):
+                        in_networks = False
+        
+        # Inject otel-collector service linked to existing networks
+        new_content = inject_otel_collector_content(content, networks)
+        
+        # Write it back to the file system (docker-compose.yml)
+        with open("docker-compose.yml", "w", encoding="utf-8") as f:
+            f.write(new_content)
+            
+        # Write otel-collector-config.yaml if missing
+        import os
+        if not os.path.exists("otel-collector-config.yaml"):
+            config_content = """receivers:
+  docker_stats:
+    endpoint: unix:///var/run/docker.sock
+    collection_interval: 2s
+
+processors:
+  batch:
+    timeout: 1s
+
+exporters:
+  otlphttp/watcher:
+    endpoint: http://host.docker.internal:8000/v1/metrics
+    encoding: json
+    compression: none
+
+service:
+  pipelines:
+    metrics:
+      receivers: [docker_stats]
+      processors: [batch]
+      exporters: [otlphttp/watcher]
+  telemetry:
+    logs:
+      level: info
+"""
+            with open("otel-collector-config.yaml", "w", encoding="utf-8") as f:
+                f.write(config_content)
+                
+        # Clear global cache to start completely fresh
+        metrics_cache.clear()
+        metrics_history.clear()
+        holt_states.clear()
+        container_history.clear()
+        
+        # Run docker compose up -d to start all containers and the collector
+        import subprocess
+        compose_cmd = ["docker", "compose", "up", "-d"]
+        try:
+            subprocess.run(compose_cmd, capture_output=True, text=True, check=True)
+            msg = "OTel Collector successfully injected and docker compose stack deployed"
+        except subprocess.CalledProcessError as e:
+            # Return success with warning if docker compose failed (e.g. due to missing build paths on this host)
+            err_msg = e.stderr or e.stdout or str(e)
+            msg = f"OTel Collector injected and saved to compose file, but compose up returned warning: {err_msg.strip()}"
+            print(f"Docker compose up warning: {err_msg}", flush=True)
+        
+        return {
+            "status": "success",
+            "message": msg,
+            "scanned_services": services
+        }
+    except Exception as e:
+        return {
+            "status": "error",
+            "message": str(e)
+        }
 
 @app.get("/v1/cache")
 async def get_cache():
     return metrics_cache
+
+@app.post("/v1/clear")
+async def clear_cache():
+    try:
+        metrics_cache.clear()
+        container_history.clear()
+        container_names.clear()
+        metrics_history.clear()
+        memory_limits.clear()
+        alert_counters.clear()
+        pending_decay_counters.clear()
+        extreme_ticks_counters.clear()
+        alert_states.clear()
+        oom_predictions.clear()
+        z_scores_tracker.clear()
+        memory_slopes_tracker.clear()
+        holt_states.clear()
+        return {"status": "success", "message": "All caches cleared successfully"}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
 
 @app.post("/v1/metrics")
 @app.post("/v1/metrics/v1/metrics")
@@ -1039,9 +1288,7 @@ async def receive_metrics(request: Request):
             for metric in metrics:
                 metric_name = metric.get("name", "unknown")
                 
-                # Ignore pre-calculated container.cpu.utilization to avoid overriding our custom delta rate logic
-                if metric_name == "container.cpu.utilization":
-                    continue
+
                 
                 data_points = []
                 if "gauge" in metric:
@@ -1073,6 +1320,7 @@ async def receive_metrics(request: Request):
                             # Dynamic memory usage limit capture
                             if metric_name == "container.memory.usage.limit":
                                 memory_limits[name_to_use] = float(val)
+                                processed_inputs.append((name_to_use, metric_name, float(val), cid))
 
                             # Capture raw CPU usages
                             if metric_name == "container.cpu.usage.total":

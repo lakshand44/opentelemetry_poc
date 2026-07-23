@@ -10,3 +10,6 @@ __pycache__/
 *.db-shm
 *.db-journal
 sample.yml
+benchmark.txt
+go.work
+go.work.sum
