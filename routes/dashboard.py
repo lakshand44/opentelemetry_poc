@@ -116,7 +116,7 @@ async def get_unresolved_alerts():
         cursor.execute("""
             SELECT id, timestamp, container, metric, status, severity, message 
             FROM anomaly_alerts 
-            WHERE resolved = 0
+            WHERE (resolved = 0 OR resolved IS NULL)
             GROUP BY container, metric
             ORDER BY timestamp DESC;
         """)
@@ -132,6 +132,35 @@ async def get_unresolved_alerts():
         } for r in rows]
     except Exception as e:
         print(f"Database error fetching unresolved alerts: {str(e)}", flush=True)
+        return []
+    finally:
+        conn.close()
+
+@router.get("/v1/alerts/resolved")
+async def get_resolved_alerts():
+    import sqlite3
+    conn = sqlite3.connect(config.DB_FILE)
+    cursor = conn.cursor()
+    try:
+        cursor.execute("""
+            SELECT id, timestamp, container, metric, status, severity, message 
+            FROM anomaly_alerts 
+            WHERE resolved = 1
+            GROUP BY container, metric
+            ORDER BY timestamp DESC;
+        """)
+        rows = cursor.fetchall()
+        return [{
+            "id": r[0],
+            "timestamp": r[1],
+            "container": r[2],
+            "metric": r[3],
+            "status": r[4],
+            "severity": r[5],
+            "message": r[6]
+        } for r in rows]
+    except Exception as e:
+        print(f"Database error fetching resolved alerts: {str(e)}", flush=True)
         return []
     finally:
         conn.close()

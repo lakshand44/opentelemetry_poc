@@ -94,6 +94,49 @@ ENGINE_B_METRICS = {
     "aws.lambda.errors"
 }
 
+# Maximum capacity limits for converting raw metrics to percentages
+# Used in the Real-Time Threshold Breach Evaluator to normalize all values to 0-100%
+METRIC_CAPACITY_LIMITS = {
+    # Memory (bytes) - assume 8GB capacity per container
+    "container.memory.usage.total": 8 * 1024 * 1024 * 1024,   # 8 GB
+    "container.memory.file": 4 * 1024 * 1024 * 1024,           # 4 GB
+
+    # Storage / Block IO
+    "container.blockio.io_write_ops": 10000,                    # 10k IOPS max
+    "container.blockio.io_service_bytes_recursive": 500 * 1024 * 1024,  # 500 MB/s
+
+    # Network (bytes)
+    "container.network.io.usage.rx_bytes": 125 * 1024 * 1024,  # 1 Gbps = 125 MB/s
+    "container.network.io.usage.tx_bytes": 125 * 1024 * 1024,
+    "container.network.io.usage.rx_dropped": 1000,
+    "container.network.io.usage.tx_dropped": 1000,
+
+    # Queue depth
+    "aws.sqs.queue_depth": 1000,                                # 1000 messages max
+
+    # Database
+    "db.connections.active": 500,                               # 500 connections max
+    "db.slow_queries.count": 100,
+    "db.deadlocks.count": 50,
+    "db.capacity_utilization": 100,                             # Already 0-100
+
+    # Kubernetes
+    "k8s.pod.count": 200,
+    "k8s.node.count": 50,
+    "container.restarts": 100,
+
+    # Serverless
+    "aws.lambda.invocations": 10000,
+    "aws.lambda.duration": 30,                                  # 30 seconds max
+    "aws.lambda.errors": 500,
+
+    # APM
+    "http.response_time": 10,                                   # 10 seconds max
+    "http.error_rate": 100,                                     # Already 0-100%
+    "apm.apdex_score": 1.0,                                    # Apdex is 0-1
+    "system.disk.utilization": 100,                             # Already 0-100%
+}
+
 # Source-specific mappings
 SOURCE_MAPPINGS = {
     "otel": {
