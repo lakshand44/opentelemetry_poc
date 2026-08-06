@@ -106,6 +106,45 @@
     .status-warning { background: #fffbeb; color: #b45309; }
     .status-critical { background: #fee2e2; color: #991b1b; }
 
+    /* Collapsible Details styling for Trend Engine (Tab 3) */
+    .expandable-trigger {
+      color: var(--brand-blue);
+      cursor: pointer;
+      font-size: 0.72rem;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      margin-top: 6px;
+      user-select: none;
+    }
+    .expandable-trigger:hover {
+      text-decoration: underline;
+    }
+    .expandable-trigger .chevron {
+      transition: transform 0.2s ease;
+      font-size: 0.55rem;
+    }
+    .expandable-trigger.expanded .chevron {
+      transform: rotate(180deg);
+    }
+    .expandable-details {
+      max-height: 500px;
+      overflow: hidden;
+      transition: max-height 0.3s ease, margin-top 0.3s ease, padding 0.3s ease;
+      background: rgba(15, 23, 42, 0.04);
+      border-radius: 6px;
+      padding: 4px 8px;
+      margin-top: 6px;
+      border: 1px solid rgba(0, 0, 0, 0.05);
+    }
+    .expandable-details.collapsed {
+      max-height: 0;
+      padding: 0;
+      margin-top: 0;
+      border: none;
+    }
+
     /* Custom Switch Toggle */
     .switch { position: relative; display: inline-block; width: 40px; height: 20px; }
     .switch input { opacity: 0; width: 0; height: 0; }
@@ -228,8 +267,9 @@
         <div class="watcher-nav-tabs">
           <button class="watcher-nav-tab active" onclick="switchTab('pane-assets')">Asset Configuration & Severity Limits</button>
           <button class="watcher-nav-tab" onclick="switchTab('pane-realtime')">Real-Time Threshold Breach Evaluator</button>
-          <button class="watcher-nav-tab" onclick="switchTab('pane-predictive')">OpenTelemetry Time-Series Trend Engine</button>
+          <button class="watcher-nav-tab" onclick="switchTab('pane-predictive')">Time series Trend Engine</button>
           <button class="watcher-nav-tab" onclick="switchTab('pane-notifications')">Alerts & Predicted Anomalies</button>
+          <button class="watcher-nav-tab" onclick="switchTab('pane-audit')">Audit Logs</button>
         </div>
       </div>
 
@@ -239,10 +279,9 @@
         <!-- PANE 1: ASSETS & CONFIGURATION -->
         <div id="pane-assets" class="tab-pane active">
           
-          <!-- Telemetry Asset List -->
           <div class="card" style="border: none; padding: 0;">
             <div class="card-title">
-              <span>Discovered Telemetry Assets (OpenTelemetry)</span>
+              <span>Discovered Assets</span>
               <span style="font-size: 0.8rem; font-weight: normal; color: var(--text-muted);">Toggle the switch to select which assets the Watcher Agent should actively monitor</span>
             </div>
 
@@ -268,11 +307,6 @@
                   <option>Suspended</option>
                 </select>
               </div>
-              <div style="display: flex; gap: 8px;">
-                <button class="search-btn" style="color: var(--brand-red); border-color: var(--brand-red); background: transparent;" onclick="clearAllData()">Reset Dashboard State</button>
-                <button class="search-btn">Filter Columns</button>
-                <button class="search-btn" style="background: var(--brand-orange); color: white; border-color: var(--brand-orange); font-weight: 600;" onclick="openOnboardModal()">Onboard Application</button>
-              </div>
             </div>
 
             <table>
@@ -283,71 +317,18 @@
                   <th>Type</th>
                   <th>Category</th>
                   <th>Cloud</th>
-                  <th>Active Anomalies / Alerts (Tab 2 & 3 sync)</th>
+                  <th>Active Anomalies / Alerts</th>
+                  <th style="width: 90px;">P2 Limit</th>
+                  <th style="width: 90px;">P3 Limit</th>
                   <th>Telemetry Stream</th>
                 </tr>
               </thead>
               <tbody id="asset-table-body">
                 <tr>
-                  <td colspan="7" style="text-align:center; color:var(--text-muted); padding:24px;">No telemetry assets found. Waiting for OpenTelemetry stream...</td>
+                  <td colspan="9" style="text-align:center; color:var(--text-muted); padding:24px;">No telemetry assets found. Waiting for data from monitoring tools</td>
                 </tr>
               </tbody>
             </table>
-          </div>
-
-          <!-- Configurations Split -->
-          <div class="config-split">
-            
-            <!-- Threshold Slider Form -->
-            <div class="card" style="border: 1px solid var(--border-gray); padding: 20px;">
-              <div class="card-title">
-                <span>Severity Threshold Configuration (Config Agent)</span>
-              </div>
-              <p style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 12px;">The Configuration Agent is the single source of truth. P0/P1 remain locked; P2/P3 are editable.</p>
-              
-              <div class="thresh-grid">
-                <div class="thresh-box">
-                  <div class="thresh-label" style="color: var(--brand-red);">P0 Outage</div>
-                  <div class="thresh-val" style="color: var(--brand-red);">95%</div>
-                  <div style="font-size: 0.65rem; color: var(--text-muted); margin-top: 4px;">Config Agent Locked</div>
-                </div>
-                <div class="thresh-box">
-                  <div class="thresh-label" style="color: var(--brand-orange);">P1 Critical</div>
-                  <div class="thresh-val" style="color: var(--brand-orange);">90%</div>
-                  <div style="font-size: 0.65rem; color: var(--text-muted); margin-top: 4px;">Config Agent Locked</div>
-                </div>
-                <div class="thresh-box editable">
-                  <div class="thresh-label" style="color: var(--brand-blue);">P2 Medium</div>
-                  <input type="text" class="thresh-input" id="threshold-p2" value="80%" onchange="updateThreshold('P2', this.value)">
-                  <div style="font-size: 0.65rem; color: var(--brand-blue); margin-top: 4px;">Customer Editable</div>
-                </div>
-                <div class="thresh-box editable">
-                  <div class="thresh-label" style="color: var(--text-muted);">P3 Low</div>
-                  <input type="text" class="thresh-input" id="threshold-p3" value="70%" onchange="updateThreshold('P3', this.value)">
-                  <div style="font-size: 0.65rem; color: var(--text-muted); margin-top: 4px;">Customer Editable</div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Configuration Drift Validation Engine -->
-            <div class="card" style="border: 1px solid var(--border-gray); padding: 20px;">
-              <div class="card-title">Configuration Validation Engine</div>
-              <div class="validation-card">
-                <div class="val-row">
-                  <span>Metrics Drift status:</span>
-                  <span style="color: var(--brand-green); font-weight: 600;">✓ Synced with ConfigAgent</span>
-                </div>
-                <div class="val-row">
-                  <span>Missing Metrics:</span>
-                  <span style="color: var(--brand-green); font-weight: 600;">✓ 0 missing metrics detected</span>
-                </div>
-                <div class="val-row">
-                  <span>Threshold Violations:</span>
-                  <span id="val-violations-badge" style="color: var(--brand-green); font-weight: 600;">✓ No Active Breaches</span>
-                </div>
-              </div>
-            </div>
-
           </div>
 
         </div>
@@ -355,22 +336,22 @@
         <!-- PANE 2: REAL-TIME BREACH ENGINE -->
         <div id="pane-realtime" class="tab-pane">
           <div class="card" style="border: none; padding: 0;">
-            <div class="card-title">Observed Parameters Pipeline & Live Breaches (Req 2.2 & 2.7)</div>
+            <div class="card-title">
+              <span>Real-time threshold breach evaluator</span>
+            </div>
             <table>
               <thead>
                 <tr>
-                  <th>Current Configuration</th>
+                  <th>Asset Name</th>
                   <th>Observed Parameter</th>
-                  <th>Configured Threshold</th>
                   <th>Current Value</th>
                   <th>Status</th>
                   <th>Live Evaluation Status</th>
-                  <th>Recommendation</th>
                 </tr>
               </thead>
               <tbody id="realtime-table-body">
                 <tr>
-                  <td colspan="7" style="text-align:center; color:var(--text-muted); padding:24px;">No active monitored assets. Waiting for data...</td>
+                  <td colspan="5" style="text-align:center; color:var(--text-muted); padding:24px;">No active monitored assets. Waiting for data...</td>
                 </tr>
               </tbody>
             </table>
@@ -381,13 +362,13 @@
         <div id="pane-predictive" class="tab-pane">
           
           <div class="card" style="border: none; padding: 0;">
-            <div class="card-title">Proactive Math-Gate Anomaly Predictions (OpenTelemetry Streaming)</div>
+            <div class="card-title">Time series Trend Engine</div>
             <table style="table-layout: fixed; width: 100%;">
               <thead>
                 <tr>
                   <th style="width: 15%;">Target Asset Name</th>
-                  <th style="width: 32%;">Holt's Predictive Engine (Memory Leak & TTF)</th>
-                  <th style="width: 32%;">Z-Score Anomaly Engine (CPU & Network Rates)</th>
+                  <th style="width: 32%;">PREDICTIVE ENGINE</th>
+                  <th style="width: 32%;">ANOMALY ENGINE</th>
                   <th style="width: 21%; text-align: center;">Pattern Analysis (WoW)</th>
                 </tr>
               </thead>
@@ -407,13 +388,37 @@
           <div class="card" style="border: none;">
             <div class="card-title">Live Alerts & Predicted Anomalies (Unified Stream)</div>
             <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 20px;">
-              Unified container telemetry alarm center. Displays both static threshold violations (P0-P3 limits) and advanced mathematical anomaly predictions (Z-Score volatility surges and Holt-Winters OOM Time-To-Failure countdowns) in real-time.
+              Unified container telemetry alarm center. Displays both static threshold violations (P0-P3 limits) and advanced mathematical anomaly predictions in real-time.
             </p>
             <div class="notification-center" id="notification-center-block" style="display: flex; flex-direction: column; gap: 12px; min-height: 100px;">
               <!-- Banner notifications mount here dynamically -->
             </div>
           </div>
 
+        </div>
+
+        <!-- PANE 5: USER ACTION AUDIT LOGS -->
+        <div id="pane-audit" class="tab-pane">
+          <div class="card" style="border: none;">
+            <div class="card-title">User Action Audit Logs</div>
+            <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 20px;">
+              Chronological log of user actions, including configuration changes, alert resolutions, and monitoring toggles.
+            </p>
+            <table>
+              <thead>
+                <tr>
+                  <th style="width: 200px;">Timestamp</th>
+                  <th style="width: 180px;">Action Type</th>
+                  <th>Description</th>
+                </tr>
+              </thead>
+              <tbody id="audit-table-body">
+                <tr>
+                  <td colspan="3" style="text-align:center; color:var(--text-muted); padding:24px;">No audit logs recorded yet.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
 
       </div> <!-- End tab content panel -->
@@ -446,48 +451,44 @@
     </div>
   </div>
 
-  <!-- Onboarding Modal -->
-  <div class="viz-modal" id="onboard-modal" onclick="closeOnboardModal()">
-    <div class="viz-content" style="width: 500px;" onclick="event.stopPropagation()">
+  <!-- Alerts History & Enrichment Details Modal -->
+  <div class="viz-modal" id="alert-history-modal" onclick="closeAlertHistoryModal()">
+    <div class="viz-content" onclick="event.stopPropagation()" style="max-width: 600px;">
       <div class="viz-header">
         <div>
-          <h3 style="font-weight: 600; color: var(--text-dark);">Onboard New Application</h3>
-          <p style="font-size: 0.8rem; color: var(--text-muted); margin-top: 2px;">Deploy and stream OpenTelemetry metrics for your app</p>
+          <h3 id="history-modal-title" style="font-weight: 600; color: var(--text-dark); margin: 0;">web-server-01</h3>
+          <p id="history-modal-subtitle" style="font-size: 0.8rem; color: var(--text-muted); margin-top: 2px; margin-bottom: 0;">container.memory.percent &mdash; Alert Analysis</p>
         </div>
-        <button onclick="closeOnboardModal()" style="border:none; background:transparent; font-size:1.4rem; font-weight:bold; cursor:pointer;">&times;</button>
+        <button onclick="closeAlertHistoryModal()" style="border:none; background:transparent; font-size:1.4rem; font-weight:bold; cursor:pointer;">&times;</button>
       </div>
-      
-      <form id="onboard-form" onsubmit="handleOnboardSubmit(event)" style="display: flex; flex-direction: column; gap: 16px; margin-top: 8px;">
-        <div style="display: flex; flex-direction: column; gap: 6px;">
-          <label style="font-size: 0.8rem; font-weight: 600; color: var(--text-dark);">Application Name</label>
-          <input type="text" id="onboard-app-name" required placeholder="e.g. billing-service" style="padding: 8px 12px; border: 1px solid var(--border-gray); border-radius: 6px; outline: none; font-size: 0.85rem;">
+
+      <div style="margin-top: 16px;">
+        <div style="background: #fef2f2; border: 1px solid #fee2e2; padding: 12px; border-radius: 6px; margin-bottom: 20px;">
+          <h4 style="font-size: 0.85rem; color: #991b1b; font-weight: 600; margin: 0;">Current Alert Message</h4>
+          <p id="history-modal-message" style="font-size: 0.8rem; color: #7f1d1d; margin-top: 4px; margin-bottom: 0; line-height: 1.4;"></p>
         </div>
 
-        <div style="display: flex; flex-direction: column; gap: 6px;">
-          <label style="font-size: 0.8rem; font-weight: 600; color: var(--text-dark);">Description</label>
-          <textarea id="onboard-app-desc" rows="3" placeholder="Provide a brief description of the application..." style="padding: 8px 12px; border: 1px solid var(--border-gray); border-radius: 6px; outline: none; font-size: 0.85rem; font-family: inherit; resize: none;"></textarea>
+        <h4 style="font-size: 0.9rem; font-weight: 600; margin-top: 0; margin-bottom: 8px; color: var(--text-dark);">Alert Context Info</h4>
+        <div id="history-modal-context" style="font-size: 0.85rem; color: var(--text-muted); line-height: 1.5; margin-bottom: 20px;">
+          <!-- Natural language history summary goes here -->
         </div>
 
-        <div style="display: flex; flex-direction: column; gap: 6px;">
-          <label style="font-size: 0.8rem; font-weight: 600; color: var(--text-dark);">Deployment Type</label>
-          <select id="onboard-deploy-type" required style="padding: 8px 12px; border: 1px solid var(--border-gray); border-radius: 6px; outline: none; font-size: 0.85rem; background: white;">
-            <option value="docker">Docker (Selectable)</option>
-            <option value="kubernetes" disabled>Kubernetes (Locked 🔒)</option>
-            <option value="aws" disabled>AWS (Locked 🔒)</option>
-            <option value="gcp" disabled>GCP (Locked 🔒)</option>
-          </select>
+        <h4 style="font-size: 0.9rem; font-weight: 600; margin-top: 0; margin-bottom: 8px; color: var(--text-dark);">Recent Activity Logs (Database History)</h4>
+        <div style="max-height: 200px; overflow-y: auto; border: 1px solid var(--border-gray); border-radius: 6px;">
+          <table style="margin: 0; width: 100%; border: none;">
+            <thead>
+              <tr style="background: #f8fafc;">
+                <th style="padding: 6px 12px; font-size: 0.75rem; border: none; text-align: left;">Time</th>
+                <th style="padding: 6px 12px; font-size: 0.75rem; border: none; text-align: left;">State</th>
+                <th style="padding: 6px 12px; font-size: 0.75rem; border: none; text-align: left;">Log Detail</th>
+              </tr>
+            </thead>
+            <tbody id="history-table-body" style="border: none;">
+              <!-- Logs mount here -->
+            </tbody>
+          </table>
         </div>
-
-        <div style="display: flex; flex-direction: column; gap: 6px;">
-          <label style="font-size: 0.8rem; font-weight: 600; color: var(--text-dark);">Upload Deployment Config (e.g. docker-compose.yml)</label>
-          <input type="file" id="onboard-file" required style="font-size: 0.8rem;">
-        </div>
-
-        <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 12px; border-top: 1px solid var(--border-gray); padding-top: 16px;">
-          <button type="button" onclick="closeOnboardModal()" class="search-btn">Cancel</button>
-          <button type="submit" class="search-btn" style="background: var(--brand-orange); color: white; border-color: var(--brand-orange); font-weight: 600;">Submit Onboarding</button>
-        </div>
-      </form>
+      </div>
     </div>
   </div>
 
@@ -500,6 +501,10 @@
       // Highlight target tab button and show content pane
       event.target.classList.add('active');
       document.getElementById(tabId).classList.add('active');
+
+      if (tabId === 'pane-audit') {
+        fetchAuditLogs();
+      }
     }
 
     // Category filter logic (Tab 1)
@@ -540,30 +545,8 @@
     let telemetryHistory = {}; // container -> metric -> array of {value, timestamp}
     const acknowledgedAlerts = new Set();
 
-    function initAssetsFromScanned() {
-      const scanned = JSON.parse(localStorage.getItem("scanned_services") || "[]");
-      scanned.forEach(name => {
-        let asset = telemetryAssets.find(a => a.name === name);
-        if (!asset) {
-          const activeStates = JSON.parse(localStorage.getItem("active_assets") || "[]");
-          const activeState = activeStates.includes(name);
-          asset = {
-            id: name,
-            name: name,
-            type: getContainerType(name),
-            cat: getContainerCategory(name),
-            cloud: getContainerCloud(name),
-            active: activeState,
-            metrics: {},
-            anomalyText: "No metrics"
-          };
-          telemetryAssets.push(asset);
-        }
-      });
-    }
-
-    // Initialize assets from scanned list at startup
-    initAssetsFromScanned();
+    // Clear old local scan caches to start fresh
+    localStorage.removeItem("scanned_services");
 
     // Helper functions for categorization and formatting
     function getContainerCategory(name) {
@@ -664,12 +647,79 @@
       return Number(val).toFixed(2);
     }
 
-    // LocalStorage threshold update persistence
-    function updateThreshold(level, value) {
-      localStorage.setItem(`threshold-${level}`, value);
-      console.log(`${level} Threshold updated to ${value}`);
-      telemetryAssets.forEach(updateAssetAnomalyStatus);
-      syncStateAndRender();
+    // Per-asset P2/P3 threshold update persistence
+    function updateAssetThreshold(assetName, thresholdKey, val) {
+      const asset = telemetryAssets.find(a => a.name === assetName);
+      if (asset) {
+        asset[thresholdKey] = parseFloat(val);
+        localStorage.setItem(`${thresholdKey}-${assetName}`, val);
+
+        // Sync custom thresholds change to backend
+        fetch(`${apiHost}/v1/assets/${assetName}/thresholds`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            p2: asset.p2 !== undefined ? asset.p2 : 80.0,
+            p3: asset.p3 !== undefined ? asset.p3 : 70.0
+          })
+        })
+        .then(res => res.json())
+        .then(() => {
+          console.log(`Backend thresholds updated for ${assetName}`);
+        })
+        .catch(err => console.error("Error updating backend thresholds:", err));
+
+        telemetryAssets.forEach(updateAssetAnomalyStatus);
+        syncStateAndRender();
+      }
+    }
+
+    async function fetchAssetsList() {
+      try {
+        const res = await fetch(`${apiHost}/v1/assets`);
+        const data = await res.json();
+        
+        data.forEach(backendAsset => {
+          let localAsset = telemetryAssets.find(a => a.name === backendAsset.name);
+          if (!localAsset) {
+            localAsset = {
+              id: backendAsset.name,
+              name: backendAsset.name,
+              type: getContainerType(backendAsset.name),
+              cat: backendAsset.type,
+              cloud: getContainerCloud(backendAsset.name),
+              active: backendAsset.active,
+              p2: parseInt(localStorage.getItem(`p2-${backendAsset.name}`) || "80"),
+              p3: parseInt(localStorage.getItem(`p3-${backendAsset.name}`) || "70"),
+              metrics: {},
+              anomalyText: "No metrics"
+            };
+            telemetryAssets.push(localAsset);
+          } else {
+            localAsset.active = backendAsset.active;
+            localAsset.cat = backendAsset.type;
+          }
+          
+          backendAsset.metrics.forEach(metricName => {
+            if (!localAsset.metrics[metricName]) {
+              localAsset.metrics[metricName] = {
+                value: 0,
+                timestamp: Date.now(),
+                anomaly_status: "HEALTHY",
+                z_score: null,
+                time_to_failure: null,
+                slope: null
+              };
+            }
+          });
+        });
+        
+        syncStateAndRender();
+      } catch (err) {
+        console.error("Error fetching assets from backend:", err);
+      }
     }
 
     // Toggle active status of asset from tab 1 list
@@ -687,6 +737,26 @@
           if (index > -1) activeStates.splice(index, 1);
         }
         localStorage.setItem("active_assets", JSON.stringify(activeStates));
+        
+        // Sync to backend
+        fetch(`${apiHost}/v1/assets/${assetName}/toggle`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ active: asset.active })
+        })
+        .then(res => res.json())
+        .then(data => {
+          if (data.status === "success") {
+            console.log(`Backend Watch state synced for ${assetName}`);
+          } else {
+            console.error(`Failed to sync watch state to backend:`, data.message);
+          }
+        })
+        .catch(err => {
+          console.error(`Network error syncing watch state to backend:`, err);
+        });
         
         syncStateAndRender();
       }
@@ -716,6 +786,8 @@
           cat: getContainerCategory(container),
           cloud: getContainerCloud(container),
           active: activeState,
+          p2: parseInt(localStorage.getItem(`p2-${container}`) || "80"),
+          p3: parseInt(localStorage.getItem(`p3-${container}`) || "70"),
           metrics: {}
         };
         telemetryAssets.push(asset);
@@ -724,6 +796,7 @@
       // 2. Update specific metric frame in metrics cache dictionary
       asset.metrics[metric] = {
         value: value,
+        raw_metric: data.raw_metric || null,
         anomaly_status: anomaly_status,
         z_score: z_score,
         time_to_failure: time_to_failure,
@@ -769,11 +842,8 @@
       let isPredictiveAnomaly = false;
       let breachMessages = [];
       
-      let p2Val = parseFloat(document.getElementById("threshold-p2")?.value || "80");
-      if (p2Val > 0 && p2Val <= 1.0) p2Val = p2Val * 100;
-      
-      let p3Val = parseFloat(document.getElementById("threshold-p3")?.value || "70");
-      if (p3Val > 0 && p3Val <= 1.0) p3Val = p3Val * 100;
+      let p2Val = asset.p2 !== undefined ? asset.p2 : 80;
+      let p3Val = asset.p3 !== undefined ? asset.p3 : 70;
 
       const p0Val = 95.0;
       const p1Val = 90.0;
@@ -916,16 +986,18 @@
       document.getElementById("stats-predictions").innerText = `${activePredictives} Active`;
 
       const violationsBadge = document.getElementById("val-violations-badge");
-      const totalActiveViolations = activeBreaches + activePredictives;
-      if (totalActiveViolations > 0) {
-        violationsBadge.innerHTML = `⚠ ${totalActiveViolations} Breaches Active`;
-        violationsBadge.style.color = "var(--brand-red)";
-      } else {
-        violationsBadge.innerHTML = `✓ No Active Breaches`;
-        violationsBadge.style.color = "var(--brand-green)";
+      if (violationsBadge) {
+        const totalActiveViolations = activeBreaches + activePredictives;
+        if (totalActiveViolations > 0) {
+          violationsBadge.innerHTML = `⚠ ${totalActiveViolations} Breaches Active`;
+          violationsBadge.style.color = "var(--brand-red)";
+        } else {
+          violationsBadge.innerHTML = `✓ No Active Breaches`;
+          violationsBadge.style.color = "var(--brand-green)";
+        }
       }
 
-      renderNotificationCenter();
+      fetchUnresolvedAlerts();
       renderAssetList();
       renderRealtimeTable();
       renderPredictiveTable();
@@ -953,73 +1025,176 @@
       return `Breached resource limits on ${desc} (Current value: ${formattedVal}).`;
     }
 
-    function renderNotificationCenter() {
-      const notifContainer = document.getElementById("notification-center-block");
-      const activeAlertsList = [];
-      
-      telemetryAssets.forEach(asset => {
-        if (!asset.active) return;
-        
-        Object.keys(asset.metrics).forEach(metricName => {
-          const m = asset.metrics[metricName];
-          if (m.evaluated_status === "CRITICAL_ALERT" || m.evaluated_status === "PENDING_ANOMALY" || m.evaluated_status === "PENDING_DECAY") {
-            const alertKey = `${asset.name}-${metricName}-${m.evaluated_status}`;
-            if (!acknowledgedAlerts.has(alertKey)) {
-              const badgeLabel = m.is_static_breached ? "ALERT" : "ANOMALY PREDICTED";
-              activeAlertsList.push({
-                assetId: asset.id,
-                assetName: asset.name,
-                metric: metricName,
-                status: m.evaluated_status,
-                typeLabel: badgeLabel,
-                message: getBreachMessage(asset.name, metricName, m)
-              });
-            }
-          }
-        });
-      });
+    async function fetchUnresolvedAlerts() {
+      try {
+        const res = await fetch(`${apiHost}/v1/alerts/unresolved`);
+        const alerts = await res.json();
+        const notifContainer = document.getElementById("notification-center-block");
 
-      if (activeAlertsList.length === 0) {
-        notifContainer.innerHTML = `
-          <div style="text-align: center; color: var(--brand-green); padding: 48px; border: 1.5px dashed #bbf7d0; border-radius: 8px; background: #f0fdf4; margin-top: 10px;">
-            <span style="font-size: 2.2rem; font-weight: bold; color: var(--brand-green);">✓</span>
-            <h4 style="margin-top: 12px; font-weight: 600; color: #166534; font-size: 1rem;">All Systems Healthy</h4>
-            <p style="font-size: 0.8rem; color: #15803d; margin-top: 4px;">No static threshold breaches or predictive anomalies detected across monitored assets.</p>
-          </div>
-        `;
-        return;
-      }
+        if (!notifContainer) return;
 
-      notifContainer.innerHTML = activeAlertsList.map(alertItem => {
-        const isCritical = alertItem.status === "CRITICAL_ALERT";
-        const alertKey = `${alertItem.assetName}-${alertItem.metric}-${alertItem.status}`;
-        return `
-          <div class="notif-banner ${isCritical ? 'critical' : ''}">
-            <div class="notif-text">
-              <span class="notif-badge ${isCritical ? 'badge-bg-crit' : 'badge-bg-warn'}">
-                ${alertItem.typeLabel || 'ANOMALY'}
-              </span>
-              <span><strong>${alertItem.assetName}:</strong> ${alertItem.message}</span>
+        if (alerts.length === 0) {
+          notifContainer.innerHTML = `
+            <div style="text-align: center; color: var(--brand-green); padding: 48px; border: 1.5px dashed #bbf7d0; border-radius: 8px; background: #f0fdf4; margin-top: 10px;">
+              <span style="font-size: 2.2rem; font-weight: bold; color: var(--brand-green);">✓</span>
+              <h4 style="margin-top: 12px; font-weight: 600; color: #166534; font-size: 1rem;">All Systems Healthy</h4>
+              <p style="font-size: 0.8rem; color: #15803d; margin-top: 4px;">No active unresolved alerts or predictive anomalies detected across monitored assets.</p>
             </div>
-            <button onclick="acknowledgeNotif('${alertKey}')" style="border:none; background:transparent; font-size:1.1rem; color:var(--text-muted); cursor:pointer; font-weight:bold;">&times;</button>
-          </div>
-        `;
-      }).join('');
+          `;
+          return;
+        }
+
+        notifContainer.innerHTML = alerts.map(alertItem => {
+          const isCritical = alertItem.status === "CRITICAL_ALERT";
+          const alertTypeLabel = alertItem.metric.includes("percent") || alertItem.metric.includes("utilization") ? "THRESHOLD ALERT" : "ANOMALY PREDICTED";
+          
+          return `
+            <div class="notif-banner ${isCritical ? 'critical' : ''}" style="cursor: pointer; display: flex; justify-content: space-between; align-items: center;" onclick="showAlertHistoryDetails('${alertItem.container}', '${alertItem.metric}', '${alertItem.status}', \`${alertItem.message.replace(/"/g, '&quot;')}\`)">
+              <div class="notif-text">
+                <span class="notif-badge ${isCritical ? 'badge-bg-crit' : 'badge-bg-warn'}">
+                  ${alertTypeLabel}
+                </span>
+                <span><strong>${alertItem.container}:</strong> ${alertItem.message}</span>
+              </div>
+              <button class="select-dropdown" style="background: var(--brand-blue); color: white; border: none; padding: 4px 10px; border-radius: 4px; font-size: 0.75rem; font-weight: 600; cursor: pointer; white-space: nowrap;" onclick="resolveAlert(event, '${alertItem.container}', '${alertItem.metric}')">
+                Resolve Anomaly
+              </button>
+            </div>
+          `;
+        }).join('');
+      } catch (err) {
+        console.error("Error fetching unresolved alerts:", err);
+      }
     }
 
-    function acknowledgeNotif(alertKey) {
-      acknowledgedAlerts.add(alertKey);
-      renderNotificationCenter();
+    async function resolveAlert(event, container, metric) {
+      if (event) event.stopPropagation();
+      if (!confirm(`Are you sure you want to resolve the alert on ${container} for ${metric}?`)) return;
+      
+      try {
+        const res = await fetch(`${apiHost}/v1/alerts/resolve`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ container, metric })
+        });
+        const data = await res.json();
+        if (data.status === "success") {
+          fetchUnresolvedAlerts();
+          // Update the asset anomaly status immediately to healthy
+          const asset = telemetryAssets.find(a => a.name === container);
+          if (asset) {
+            asset.anomalyText = "Normal";
+            updateAssetAnomalyStatus(asset);
+          }
+        }
+      } catch (err) {
+        console.error("Error resolving alert:", err);
+      }
+    }
+
+    async function showAlertHistoryDetails(container, metric, status, currentMessage) {
+      document.getElementById("history-modal-title").innerText = container;
+      document.getElementById("history-modal-subtitle").innerText = `${metric} — Alert Analysis`;
+      document.getElementById("history-modal-message").innerText = currentMessage;
+      
+      const contextDiv = document.getElementById("history-modal-context");
+      const tbody = document.getElementById("history-table-body");
+      
+      contextDiv.innerHTML = "Retrieving historical telemetry trends...";
+      tbody.innerHTML = `<tr><td colspan="3" style="text-align:center; padding:12px; color:var(--text-muted);">Loading logs...</td></tr>`;
+      
+      document.getElementById("alert-history-modal").style.display = "flex";
+      
+      try {
+        const res = await fetch(`${apiHost}/v1/alerts/history?container=${container}&metric=${metric}`);
+        const history = await res.json();
+        
+        if (history.length === 0) {
+          contextDiv.innerHTML = "No prior alerts or historical data points found for this parameter in the database logs.";
+          tbody.innerHTML = `<tr><td colspan="3" style="text-align:center; padding:12px; color:var(--text-muted);">No records found.</td></tr>`;
+          return;
+        }
+        
+        // Generate natural language context from history
+        const totalAlertsCount = history.filter(h => h.status === 'CRITICAL_ALERT').length;
+        const totalRecoveriesCount = history.filter(h => h.status === 'RECOVERED').length;
+        
+        let nlContext = `This metric has triggered ${totalAlertsCount} critical alert events and ${totalRecoveriesCount} recovery operations historically. `;
+        if (totalAlertsCount > 1) {
+          nlContext += `This indicates a recurring profile for ${metric} on ${container}, suggesting potential underlying system stress. `;
+        } else {
+          nlContext += `This is the first recorded anomaly cycle for ${metric} on ${container}. `;
+        }
+        
+        if (history.length > 0) {
+          const firstSeen = new Date(history[history.length - 1].timestamp * 1000).toLocaleString();
+          nlContext += `The tracking cycle for this alert signature originally initiated on ${firstSeen}.`;
+        }
+        
+        contextDiv.innerHTML = nlContext;
+        
+        tbody.innerHTML = history.map(item => {
+          const dateStr = new Date(item.timestamp * 1000).toLocaleString();
+          const stateLabel = item.status === 'CRITICAL_ALERT' 
+            ? `<span style="color:var(--brand-red); font-weight:600;">ALERT</span>` 
+            : `<span style="color:var(--brand-green); font-weight:600;">RECOVERED</span>`;
+          return `
+            <tr>
+              <td style="padding:6px 12px; font-size:0.75rem;">${dateStr}</td>
+              <td style="padding:6px 12px; font-size:0.75rem;">${stateLabel}</td>
+              <td style="padding:6px 12px; font-size:0.75rem;">${item.message}</td>
+            </tr>
+          `;
+        }).join('');
+      } catch (err) {
+        console.error("Error loading alert history:", err);
+        contextDiv.innerHTML = "Failed to load historical database context.";
+      }
+    }
+    
+    function closeAlertHistoryModal() {
+      document.getElementById("alert-history-modal").style.display = "none";
+    }
+
+    async function fetchAuditLogs() {
+      try {
+        const res = await fetch(`${apiHost}/v1/audit`);
+        const logs = await res.json();
+        const tbody = document.getElementById("audit-table-body");
+        if (!tbody) return;
+        if (logs.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="3" style="text-align:center; color:var(--text-muted); padding:24px;">No audit logs recorded yet.</td></tr>`;
+          return;
+        }
+        tbody.innerHTML = logs.map(log => {
+          const dateStr = new Date(log.timestamp * 1000).toLocaleString();
+          return `
+            <tr>
+              <td><code style="font-size:0.75rem; color:var(--text-muted);">${dateStr}</code></td>
+              <td><span style="font-weight:600; color:var(--brand-blue);">${log.action_type}</span></td>
+              <td>${log.details}</td>
+            </tr>
+          `;
+        }).join('');
+      } catch (err) {
+        console.error("Error fetching audit logs:", err);
+      }
     }
 
     function renderAssetList() {
+      // If user is currently focusing/interacting with a dropdown, bypass render to prevent collapse
+      if (document.activeElement && document.activeElement.tagName === 'SELECT') {
+        return;
+      }
       const tbody = document.getElementById("asset-table-body");
       const filtered = activeFilter === 'all' 
         ? telemetryAssets 
         : telemetryAssets.filter(a => a.cat === activeFilter);
 
       if (filtered.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:var(--text-muted); padding:24px;">No telemetry assets found. Waiting for OpenTelemetry stream...</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; color:var(--text-muted); padding:24px;">No telemetry assets found. Waiting for data from monitoring tools</td></tr>`;
         return;
       }
 
@@ -1039,6 +1214,24 @@
           ? `<span style="color:var(--brand-green); font-weight:600;">✓ Stream Ingesting</span>`
           : `<span style="color:var(--brand-red); font-weight:600;">⚠️ Disconnected</span>`;
 
+        const p2Options = [50, 55, 60, 65, 70, 75, 80, 85, 90].map(val => 
+          `<option value="${val}" ${item.p2 === val ? 'selected' : ''}>${val}%</option>`
+        ).join('');
+        const p3Options = [50, 55, 60, 65, 70, 75, 80, 85, 90].map(val => 
+          `<option value="${val}" ${item.p3 === val ? 'selected' : ''}>${val}%</option>`
+        ).join('');
+
+        const p2Select = `
+          <select class="select-dropdown" style="font-size:0.75rem; padding:2px 4px; width:70px;" onchange="updateAssetThreshold('${item.name}', 'p2', this.value)">
+            ${p2Options}
+          </select>
+        `;
+        const p3Select = `
+          <select class="select-dropdown" style="font-size:0.75rem; padding:2px 4px; width:70px;" onchange="updateAssetThreshold('${item.name}', 'p3', this.value)">
+            ${p3Options}
+          </select>
+        `;
+
         return `
           <tr>
             <td>
@@ -1052,6 +1245,8 @@
             <td><span style="background:#f1f5f9; color:var(--text-muted); padding:2px 8px; border-radius:4px; font-size:0.75rem;">${item.cat.toUpperCase()}</span></td>
             <td><span style="border:1px solid #dbeafe; color:var(--brand-blue); padding:1px 6px; border-radius:4px; font-size:0.7rem; font-weight:600;">${item.cloud}</span></td>
             <td>${item.active ? item.anomalyText : '<span style="color:var(--text-muted); font-style:italic;">Suspended</span>'}</td>
+            <td>${p2Select}</td>
+            <td>${p3Select}</td>
             <td>${streamStatus}</td>
           </tr>
         `;
@@ -1063,64 +1258,78 @@
       const monitored = telemetryAssets.filter(a => a.active);
 
       let rowsHtml = "";
-      
-      const p2Val = parseFloat(document.getElementById("threshold-p2")?.value || "80");
-      const p3Val = parseFloat(document.getElementById("threshold-p3")?.value || "70");
 
       monitored.forEach(item => {
-        Object.keys(item.metrics).forEach(metricName => {
-          if (metricName === "container.cpu.utilization" || metricName === "container.memory.percent") {
-            const m = item.metrics[metricName];
-            const cleanName = getMetricDescription(metricName);
-            const formattedVal = formatMetricValue(metricName, m.value);
-            
-            const thresholdDesc = `P0: 95% | P1: 90% | P2: ${p2Val}% | P3: ${p3Val}%`;
-            
-            let statusPill = `<span class="status-pill status-healthy">NORMAL</span>`;
-            const status = m.evaluated_status || "HEALTHY";
-            if (status === "CRITICAL_ALERT") {
-              statusPill = `<span class="status-pill status-critical">CRITICAL</span>`;
-            } else if (status === "PENDING_ANOMALY" || status === "PENDING_DECAY") {
-              statusPill = `<span class="status-pill status-warning">WARNING</span>`;
-            }
-            
-            let evalStatus = "Within safe configured ranges";
-            if (m.is_static_breached) {
-              evalStatus = m.static_breach_desc;
-            } else if (status === "CRITICAL_ALERT") {
-              evalStatus = `Anomaly surge (Z-Score: ${m.z_score !== null && m.z_score !== undefined ? m.z_score.toFixed(1) : 'N/A'})`;
-            }
-            
-            let rec = "No action required";
-            if (status === "CRITICAL_ALERT" || status === "PENDING_ANOMALY") {
-              if (metricName.includes("cpu")) {
-                rec = "Scale container CPU limit or optimize background loops";
-              } else if (metricName.includes("network")) {
-                rec = "Rate-limit traffic or scale load balancer capacity";
-              } else {
-                rec = "Investigate resource consumption dynamics";
-              }
-            }
-            
-            rowsHtml += `
-              <tr>
-                <td><strong>${item.name} Rule</strong></td>
-                <td><code style="font-size:0.75rem; color:var(--text-muted);">${metricName}</code></td>
-                <td>${thresholdDesc}</td>
-                <td style="${status === 'CRITICAL_ALERT' ? 'color: var(--brand-red); font-weight: bold;' : status === 'PENDING_ANOMALY' ? 'color: var(--brand-orange);' : ''}">${formattedVal}</td>
-                <td>${statusPill}</td>
-                <td>${evalStatus}</td>
-                <td>${rec}</td>
-              </tr>
-            `;
+        // Filter strictly to percentage metrics
+        const activeMetricsKeys = Object.keys(item.metrics).filter(metricName => {
+          const m = item.metrics[metricName];
+          const formattedVal = formatMetricValue(metricName, m.value);
+          const displayName = m.raw_metric || metricName;
+          return metricName.includes("percent") || metricName.includes("utilization") || formattedVal.includes("%") || displayName.toLowerCase().includes("utilization");
+        });
+        
+        if (activeMetricsKeys.length === 0) return;
+
+        const p2Val = item.p2 !== undefined ? item.p2 : 80;
+        const p3Val = item.p3 !== undefined ? item.p3 : 70;
+        
+        activeMetricsKeys.forEach((metricName, idx) => {
+          const m = item.metrics[metricName];
+          const formattedVal = formatMetricValue(metricName, m.value);
+          const displayName = m.raw_metric || metricName;
+          
+          let statusPill = `<span style="font-weight:600; color:#22c55e; white-space:nowrap;">🟢 Normal</span>`;
+          let evalStatus = "Within safe ranges";
+          const valNum = parseFloat(m.value);
+          
+          if (valNum >= 95.0) {
+            statusPill = `<span style="font-weight:600; color:#ef4444; white-space:nowrap;">🔴 Critical</span>`;
+            evalStatus = `P0 Breached`;
+          } else if (valNum >= 90.0) {
+            statusPill = `<span style="font-weight:600; color:#f97316; white-space:nowrap;">🔴 Critical</span>`;
+            evalStatus = `P1 Breached`;
+          } else if (valNum >= p2Val) {
+            statusPill = `<span style="font-weight:600; color:#f59e0b; white-space:nowrap;">🟠 Major</span>`;
+            evalStatus = `P2 Breached`;
+          } else if (valNum >= p3Val) {
+            statusPill = `<span style="font-weight:600; color:#eab308; white-space:nowrap;">🟡 Warning</span>`;
+            evalStatus = `P3 Breached`;
           }
+
+          rowsHtml += `
+            <tr>
+              ${idx === 0 ? `<td rowspan="${activeMetricsKeys.length}"><strong>${item.name}</strong></td>` : ''}
+              <td><code style="font-size:0.75rem; color:var(--text-muted);">${displayName}</code></td>
+              <td style="${evalStatus.includes('Breached') ? 'color: var(--brand-red); font-weight: bold;' : ''}">${formattedVal}</td>
+              <td>${statusPill}</td>
+              <td>${evalStatus}</td>
+            </tr>
+          `;
         });
       });
 
       if (!rowsHtml) {
-        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:var(--text-muted); padding:24px;">No active monitored assets with volatile parameters. Waiting for data...</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; color:var(--text-muted); padding:24px;">No active monitored assets with volatile parameters. Waiting for data...</td></tr>`;
       } else {
         tbody.innerHTML = rowsHtml;
+      }
+    }
+
+    const expandedDrawers = new Set();
+
+    function toggleDetails(id) {
+      const drawer = document.getElementById(id);
+      const trigger = document.querySelector(`[onclick="toggleDetails('${id}')"]`);
+      if (drawer) {
+        if (expandedDrawers.has(id)) {
+          expandedDrawers.delete(id);
+          drawer.classList.add("collapsed");
+          if (trigger) trigger.classList.remove("expanded");
+        } else {
+          expandedDrawers.add(id);
+          drawer.classList.remove("collapsed");
+          if (trigger) trigger.classList.add("expanded");
+        }
       }
     }
 
@@ -1130,8 +1339,8 @@
 
       let rowsHtml = "";
       monitored.forEach(item => {
-        const memoryMetrics = Object.keys(item.metrics).filter(m => m.toLowerCase().includes("memory"));
-        const zScoreMetrics = Object.keys(item.metrics).filter(m => !m.toLowerCase().includes("memory"));
+        const memoryMetrics = Object.keys(item.metrics).filter(m => m.toLowerCase().includes("memory") || m.toLowerCase().includes("mem"));
+        const zScoreMetrics = Object.keys(item.metrics).filter(m => !m.toLowerCase().includes("memory") && !m.toLowerCase().includes("mem"));
 
         // 1. Build Holt's Engine Column
         let holtContent = "";
@@ -1139,16 +1348,11 @@
           holtContent = `<span style="color:var(--text-muted); font-size:0.75rem;">Waiting for memory metrics...</span>`;
         } else {
           holtContent += `<div style="font-size:0.8rem; line-height:1.5;">`;
-          memoryMetrics.forEach(m => {
-            const valStr = formatMetricValue(m, item.metrics[m].value);
-            holtContent += `<div style="display:flex; justify-content:space-between; gap:12px; padding:3px 0; border-bottom:1px solid #f1f5f9; font-family:monospace; font-size:0.75rem;">
-              <span style="color:#64748b; text-align:left; word-wrap:break-word;">${m}</span>
-              <span style="font-weight:600; color:#334155; white-space:nowrap; text-align:right;">${valStr}</span>
-            </div>`;
-          });
           
           let minTtf = Infinity;
           let worstMemStatus = "HEALTHY";
+          let primaryMetricText = "No memory KPI";
+          
           memoryMetrics.forEach(m => {
             const metricObj = item.metrics[m];
             if (metricObj.time_to_failure !== null && metricObj.time_to_failure !== undefined) {
@@ -1158,30 +1362,59 @@
             if (stat === "CRITICAL_ALERT") worstMemStatus = "CRITICAL_ALERT";
             else if (stat === "PENDING_ANOMALY" && worstMemStatus !== "CRITICAL_ALERT") worstMemStatus = "PENDING_ANOMALY";
             else if (stat === "PENDING_DECAY" && worstMemStatus === "HEALTHY") worstMemStatus = "PENDING_DECAY";
+            
+            if (m.includes("percent") || m.includes("pct")) {
+              const mObj = item.metrics[m];
+              const displayName = mObj.raw_metric || m;
+              primaryMetricText = `${displayName}: <strong>${formatMetricValue(m, mObj.value)}</strong>`;
+            }
           });
           
-          if (worstMemStatus === "CRITICAL_ALERT") {
-            holtContent += `<div style="margin-top: 6px; color: var(--brand-red); font-weight: bold; background: #fee2e2; padding: 2px 6px; border-radius: 4px; display: inline-block; font-size: 0.75rem;">
-              ⚠️ Leak Breach (Critical Alert)
-            </div>`;
-          } else if (worstMemStatus === "PENDING_DECAY") {
-            holtContent += `<div style="margin-top: 6px; color: var(--brand-orange); font-weight: bold; background: #fff7ed; padding: 2px 6px; border-radius: 4px; display: inline-block; font-size: 0.75rem;">
-              ⏳ Level Stabilizing (Pending Decay)
-            </div>`;
-          } else if (worstMemStatus === "PENDING_ANOMALY") {
-            holtContent += `<div style="margin-top: 6px; color: var(--brand-orange); font-weight: bold; background: #fff7ed; padding: 2px 6px; border-radius: 4px; display: inline-block; font-size: 0.75rem;">
-              ⚠️ Leak Surge (Pending Anomaly)
-            </div>`;
-          } else if (minTtf !== Infinity) {
-            const mins = Math.floor(minTtf / 60);
-            const secs = Math.floor(minTtf % 60);
-            holtContent += `<div style="margin-top: 6px; color: var(--brand-red); font-weight: bold; background: #fee2e2; padding: 2px 6px; border-radius: 4px; display: inline-block; font-size: 0.75rem;">
-              ⚠️ TTF: ${mins}m ${secs}s
-            </div>`;
+          if (primaryMetricText === "No memory KPI" && memoryMetrics.length > 0) {
+            const firstM = memoryMetrics[0];
+            primaryMetricText = `${firstM}: <strong>${formatMetricValue(firstM, item.metrics[firstM].value)}</strong>`;
+          }
+
+          const hasLeakThreat = (worstMemStatus !== "HEALTHY" || minTtf !== Infinity);
+
+          if (!hasLeakThreat) {
+            holtContent += `<div style="font-size: 0.8rem; color: var(--brand-green); font-weight: 600;">✓ Stable</div>`;
           } else {
-            holtContent += `<div style="margin-top: 6px; color: var(--brand-green); font-weight: 600; font-size: 0.75rem;">
-              ✓ Stable (Level normal)
-            </div>`;
+            let statusBadge = `<span style="margin-right: 6px; color: var(--brand-green); font-weight: 600; font-size: 0.75rem;">✓ Stable</span>`;
+            if (worstMemStatus === "CRITICAL_ALERT") {
+              statusBadge = `<span style="margin-right: 6px; color: var(--brand-red); font-weight: bold; background: #fee2e2; padding: 2px 6px; border-radius: 4px; font-size: 0.75rem;">⚠️ Leak Breach</span>`;
+            } else if (worstMemStatus === "PENDING_DECAY") {
+              statusBadge = `<span style="margin-right: 6px; color: var(--brand-orange); font-weight: bold; background: #fff7ed; padding: 2px 6px; border-radius: 4px; font-size: 0.75rem;">⏳ Stabilizing</span>`;
+            } else if (worstMemStatus === "PENDING_ANOMALY") {
+              statusBadge = `<span style="margin-right: 6px; color: var(--brand-orange); font-weight: bold; background: #fff7ed; padding: 2px 6px; border-radius: 4px; font-size: 0.75rem;">⚠️ Leak Surge</span>`;
+            } else if (minTtf !== Infinity) {
+              const mins = Math.floor(minTtf / 60);
+              const secs = Math.floor(minTtf % 60);
+              statusBadge = `<span style="margin-right: 6px; color: var(--brand-red); font-weight: bold; background: #fee2e2; padding: 2px 6px; border-radius: 4px; font-size: 0.75rem;">⚠️ TTF: ${mins}m ${secs}s</span>`;
+            }
+            
+            holtContent += `<div style="display:flex; align-items:center; gap:8px;">${statusBadge}</div>`;
+            
+            const memoryDrawerId = `details-${item.name}-memory`;
+            const isMemExpanded = expandedDrawers.has(memoryDrawerId);
+            holtContent += `
+              <div class="expandable-trigger ${isMemExpanded ? 'expanded' : ''}" onclick="toggleDetails('${memoryDrawerId}')">
+                <span>View Memory Metrics (${memoryMetrics.length})</span> <span class="chevron">▼</span>
+              </div>
+              <div class="expandable-details ${isMemExpanded ? '' : 'collapsed'}" id="${memoryDrawerId}">
+            `;
+            
+            memoryMetrics.forEach(m => {
+              const mObj = item.metrics[m];
+              const displayName = mObj.raw_metric || m;
+              const valStr = formatMetricValue(m, mObj.value);
+              holtContent += `<div style="display:flex; justify-content:space-between; gap:12px; padding:3px 0; border-bottom:1px dashed rgba(0,0,0,0.05); font-family:monospace; font-size:0.72rem; align-items:center;">
+                <span style="color:#64748b; text-align:left; overflow-wrap:anywhere; word-break:break-all; min-width:0; padding-right:8px;">${displayName}</span>
+                <span style="font-weight:600; color:#334155; white-space:nowrap; text-align:right; flex-shrink:0;">${valStr}</span>
+              </div>`;
+            });
+            
+            holtContent += `</div>`;
           }
           holtContent += `</div>`;
         }
@@ -1191,46 +1424,72 @@
         if (zScoreMetrics.length === 0) {
           zScoreContent = `<span style="color:var(--text-muted); font-size:0.75rem;">Waiting for volatile metrics...</span>`;
         } else {
-          zScoreContent += `<div style="font-size:0.8rem; line-height:1.5; display:flex; flex-direction:column; gap:2px;">`;
-          let hasAnomaly = false;
-          zScoreMetrics.forEach(m => {
-            const valStr = formatMetricValue(m, item.metrics[m].value);
-            const z = item.metrics[m].z_score;
-            let zStr = "N/A";
-            let style = "";
-            if (z !== null && z !== undefined) {
-              zStr = z.toFixed(2);
-              if (Math.abs(z) > 3.0) {
-                hasAnomaly = true;
-                style = "color: var(--brand-red); font-weight: bold; background: #fee2e2; padding: 0 4px; border-radius: 2px;";
-              }
-            }
-            zScoreContent += `<div style="display:flex; justify-content:space-between; gap:12px; padding:3px 0; border-bottom:1px solid #f1f5f9; font-family:monospace; font-size:0.75rem;">
-              <span style="color:#64748b; text-align:left; word-wrap:break-word;">${m}</span>
-              <span style="font-weight:600; color:#334155; white-space:nowrap; text-align:right;">${valStr} <span style="${style}">(Z: ${zStr})</span></span>
-            </div>`;
-          });
+          zScoreContent += `<div style="font-size:0.8rem; line-height:1.5;">`;
           
           let worstZStatus = "HEALTHY";
+          let primaryMetricText = "No volatile KPI";
+          
           zScoreMetrics.forEach(m => {
             const metricObj = item.metrics[m];
             const stat = metricObj.anomaly_status || "HEALTHY";
             if (stat === "CRITICAL_ALERT") worstZStatus = "CRITICAL_ALERT";
             else if (stat === "PENDING_ANOMALY" && worstZStatus !== "CRITICAL_ALERT") worstZStatus = "PENDING_ANOMALY";
+            
+            if (m.includes("cpu") || m.includes("utilization")) {
+              const mObj = item.metrics[m];
+              const displayName = mObj.raw_metric || m;
+              primaryMetricText = `${displayName}: <strong>${formatMetricValue(m, mObj.value)}</strong>`;
+            }
           });
           
-          if (worstZStatus === "CRITICAL_ALERT") {
-            zScoreContent += `<div style="margin-top: 4px; color: var(--brand-red); font-weight: bold; background: #fee2e2; padding: 2px 6px; border-radius: 4px; display: inline-block; font-size: 0.75rem;">
-              ⚠️ Volatility Breach (Critical Alert)
-            </div>`;
-          } else if (worstZStatus === "PENDING_ANOMALY") {
-            zScoreContent += `<div style="margin-top: 4px; color: var(--brand-orange); font-weight: bold; background: #fff7ed; padding: 2px 6px; border-radius: 4px; display: inline-block; font-size: 0.75rem;">
-              ⏳ Volatility Spike (Debouncing...)
-            </div>`;
+          if (primaryMetricText === "No volatile KPI" && zScoreMetrics.length > 0) {
+            const firstM = zScoreMetrics[0];
+            primaryMetricText = `${firstM}: <strong>${formatMetricValue(firstM, item.metrics[firstM].value)}</strong>`;
+          }
+
+          const hasVolatilityThreat = (worstZStatus !== "HEALTHY");
+
+          if (!hasVolatilityThreat) {
+            zScoreContent += `<div style="font-size: 0.8rem; color: var(--brand-green); font-weight: 600;">✓ Nominal</div>`;
           } else {
-            zScoreContent += `<div style="margin-top: 4px; color: var(--brand-green); font-weight: 600; font-size: 0.75rem;">
-              ✓ Within normal variance
-            </div>`;
+            let statusBadge = `<span style="margin-right: 6px; color: var(--brand-green); font-weight: 600; font-size: 0.75rem;">✓ Nominal</span>`;
+            if (worstZStatus === "CRITICAL_ALERT") {
+              statusBadge = `<span style="margin-right: 6px; color: var(--brand-red); font-weight: bold; background: #fee2e2; padding: 2px 6px; border-radius: 4px; font-size: 0.75rem;">⚠️ Volatility Breach</span>`;
+            } else if (worstZStatus === "PENDING_ANOMALY") {
+              statusBadge = `<span style="margin-right: 6px; color: var(--brand-orange); font-weight: bold; background: #fff7ed; padding: 2px 6px; border-radius: 4px; font-size: 0.75rem;">⏳ Debouncing</span>`;
+            }
+            
+            zScoreContent += `<div style="display:flex; align-items:center; gap:8px;">${statusBadge}</div>`;
+            
+            const volatileDrawerId = `details-${item.name}-volatile`;
+            const isVolExpanded = expandedDrawers.has(volatileDrawerId);
+            zScoreContent += `
+              <div class="expandable-trigger ${isVolExpanded ? 'expanded' : ''}" onclick="toggleDetails('${volatileDrawerId}')">
+                <span>View Volatile Metrics (${zScoreMetrics.length})</span> <span class="chevron">▼</span>
+              </div>
+              <div class="expandable-details ${isVolExpanded ? '' : 'collapsed'}" id="${volatileDrawerId}">
+            `;
+            
+            zScoreMetrics.forEach(m => {
+              const mObj = item.metrics[m];
+              const displayName = mObj.raw_metric || m;
+              const valStr = formatMetricValue(m, mObj.value);
+              const z = mObj.z_score;
+              let zStr = "N/A";
+              let style = "";
+              if (z !== null && z !== undefined) {
+                zStr = z.toFixed(2);
+                if (Math.abs(z) > 3.0) {
+                  style = "color: var(--brand-red); font-weight: bold; background: #fee2e2; padding: 0 4px; border-radius: 2px;";
+                }
+              }
+              zScoreContent += `<div style="display:flex; justify-content:space-between; gap:12px; padding:3px 0; border-bottom:1px dashed rgba(0,0,0,0.05); font-family:monospace; font-size:0.72rem; align-items:center;">
+                <span style="color:#64748b; text-align:left; overflow-wrap:anywhere; word-break:break-all; min-width:0; padding-right:8px;">${displayName}</span>
+                <span style="font-weight:600; color:#334155; white-space:nowrap; text-align:right; flex-shrink:0;">${valStr} <span style="${style}">(Z: ${zStr})</span></span>
+              </div>`;
+            });
+            
+            zScoreContent += `</div>`;
           }
           zScoreContent += `</div>`;
         }
@@ -1373,6 +1632,7 @@
               handleMetricUpdate({
                 container: container,
                 metric: metric,
+                raw_metric: payload.raw_metric,
                 value: payload.value,
                 anomaly_status: payload.anomaly_status,
                 z_score: payload.z_score,
@@ -1431,74 +1691,21 @@
       }
     }
 
-    // Onboarding Modal Functions
-    function openOnboardModal() {
-      document.getElementById("onboard-modal").style.display = "flex";
-    }
 
-    function closeOnboardModal() {
-      document.getElementById("onboard-modal").style.display = "none";
-      document.getElementById("onboard-form").reset();
-    }
-
-    function handleOnboardSubmit(event) {
-      event.preventDefault();
-      const submitBtn = event.target.querySelector('button[type="submit"]');
-      const originalText = submitBtn.innerText;
-      submitBtn.innerText = "Deploying Stack...";
-      submitBtn.disabled = true;
-
-      const appName = document.getElementById("onboard-app-name").value;
-      const appDesc = document.getElementById("onboard-app-desc").value;
-      const deployType = document.getElementById("onboard-deploy-type").value;
-      const fileInput = document.getElementById("onboard-file");
-      
-      const formData = new FormData();
-      formData.append("app_name", appName);
-      formData.append("app_desc", appDesc);
-      formData.append("deploy_type", deployType);
-      formData.append("file", fileInput.files[0]);
-
-      fetch(`${apiHost}/v1/onboard`, {
-        method: "POST",
-        body: formData
-      })
-      .then(res => res.json())
-      .then(data => {
-        submitBtn.innerText = originalText;
-        submitBtn.disabled = false;
-        
-        if (data.status === "success") {
-          alert(`Success: ${data.message}\nScanned services: ${data.scanned_services.join(", ")}`);
-          // Clear any persisted active states so that all containers start toggled OFF by default
-          localStorage.removeItem("active_assets");
-          localStorage.setItem("scanned_services", JSON.stringify(data.scanned_services));
-          telemetryAssets = [];
-          initAssetsFromScanned();
-          syncStateAndRender();
-          closeOnboardModal();
-        } else {
-          alert(`Onboarding failed: ${data.message}`);
-        }
-      })
-      .catch(err => {
-        submitBtn.innerText = originalText;
-        submitBtn.disabled = false;
-        console.error("Error onboarding application:", err);
-        alert(`Network error during onboarding: ${err.message}`);
-      });
-    }
-
-    // Initial load configurations
-    document.getElementById("threshold-p2").value = localStorage.getItem("threshold-P2") || "80%";
-    document.getElementById("threshold-p3").value = localStorage.getItem("threshold-P3") || "70%";
 
     // Connect to WebSocket stream
     connect();
 
+    // Initial load from backend
+    fetchAssetsList();
+    fetchInitialCache();
+    fetchUnresolvedAlerts();
+
     // Periodic stream health watchdog timer (runs every 3 seconds)
     setInterval(() => {
-      renderAssetList();
+      fetchAssetsList();
+      fetchInitialCache();
+      fetchUnresolvedAlerts();
     }, 3000);
   </script>
 </body>

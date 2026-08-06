@@ -3,3 +3,5 @@ uvicorn>=0.28.0
 PyYAML>=6.0.0
 python-multipart>=0.0.9
 psutil>=5.9.0
+aiokafka>=0.8.1
+
